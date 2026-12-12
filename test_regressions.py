@@ -535,6 +535,139 @@ class TestPublicationCounts(unittest.TestCase):
                 self.assertEqual(results.total_results, 0)
 
 
+class TestSearchCache(unittest.TestCase):
+    def setUp(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        self.scholarly = scholarly
+        self.navigator = Navigator()
+        scholarly.set_cache()
+        self.addCleanup(scholarly.set_cache)
+
+    def _publication_title(self, query):
+        return next(self.scholarly.search_pubs(query))['bib']['title']
+
+    def test_cache_is_off_by_default_and_can_be_disabled_again(self):
+        with patch.object(self.navigator, '_get_page', return_value=_publication_search_page('Fresh')) as fetch:
+            self._publication_title('paper')
+            self._publication_title('paper')
+            self.assertEqual(fetch.call_count, 2)
+            self.scholarly.set_cache(ttl=60)
+            self._publication_title('paper')
+            self._publication_title('paper')
+            self.assertEqual(fetch.call_count, 3)
+            self.scholarly.set_cache()
+            self._publication_title('paper')
+            self.assertEqual(fetch.call_count, 4)
+
+    def test_repeated_publication_pages_and_author_searches_reuse_fresh_records(self):
+        self.scholarly.set_cache(ttl=60)
+        pages = [
+            _publication_search_page('First', next_url='/scholar?start=1'),
+            _publication_search_page('Second'),
+            '<div class="gsc_1usr"><h3 class="gs_ai_name"><a href="/citations?user=author">A Author</a></h3></div>',
+        ]
+        with patch.object(self.navigator, '_get_page', side_effect=pages) as fetch:
+            first_run = list(self.scholarly.search_pubs('paper'))
+            first_run[0]['bib']['title'] = 'Changed by the caller'
+            repeated = self.scholarly.search_pubs('paper')
+            self.assertEqual(repeated.observed_count, 0)
+            self.assertEqual([p['bib']['title'] for p in repeated], ['First', 'Second'])
+            self.assertEqual(repeated.observed_count, 2)
+            self.assertEqual(next(self.scholarly.search_author('A Author'))['scholar_id'], 'author')
+            self.assertEqual(next(self.scholarly.search_author('A Author'))['name'], 'A Author')
+        self.assertEqual(fetch.call_count, 3)
+
+    def test_single_publication_search_is_cached_while_profile_filling_is_not(self):
+        from scholarly.data_types import PublicationSource
+
+        self.scholarly.set_cache(ttl=60)
+        profile = '<div id="gsc_oci_title">Profile result</div>'
+        with patch.object(self.navigator, '_get_page', side_effect=[_publication_search_page('Paper'), profile, profile]) as fetch:
+            for _ in range(2):
+                self.assertEqual(self.scholarly.search_single_pub('paper')['bib']['title'], 'Paper')
+                record = {'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                          'author_pub_id': 'author:paper', 'filled': False, 'bib': {}}
+                self.assertEqual(self.scholarly.fill(record)['bib']['title'], 'Profile result')
+        self.assertEqual(fetch.call_count, 3)
+
+    def test_cache_expires_and_explicit_clear_forces_a_refresh(self):
+        pages = [_publication_search_page(title) for title in ('Initial', 'Expired', 'Cleared')]
+        self.scholarly.set_cache(ttl=5)
+        with patch('scholarly._search_cache.monotonic', return_value=10) as clock, \
+                patch.object(self.navigator, '_get_page', side_effect=pages) as fetch:
+            self.assertEqual(self._publication_title('paper'), 'Initial')
+            clock.return_value = 14
+            self.assertEqual(self._publication_title('paper'), 'Initial')
+            clock.return_value = 15
+            self.assertEqual(self._publication_title('paper'), 'Expired')
+            self.scholarly.clear_cache()
+            self.assertEqual(self._publication_title('paper'), 'Cleared')
+            self.assertEqual(self._publication_title('paper'), 'Cleared')
+        self.assertEqual(fetch.call_count, 3)
+
+    def test_cache_evicts_the_least_recently_used_url_at_capacity(self):
+        self.scholarly.set_cache(ttl=60, max_entries=2)
+        with patch.object(self.navigator, '_get_page', return_value=_publication_search_page('Paper')) as fetch:
+            for query in ('first', 'second', 'first', 'third', 'first', 'second'):
+                self._publication_title(query)
+
+        queries = [parse_qs(urlsplit(request.args[0]).query)['q'][0] for request in fetch.call_args_list]
+        self.assertEqual(queries, ['first', 'second', 'third', 'second'])
+
+    def test_cache_does_not_reuse_failed_empty_or_blocked_pages(self):
+        from scholarly import MaxTriesExceededException
+
+        self.scholarly.set_cache(ttl=60)
+        blocked_page = "<form id='captcha-form'></form>" + _publication_search_page('Interruption')
+        malformed = '<div class="gs_r gs_or gs_scl" data-rp="0"><div class="gs_ri"></div></div>'
+        pages = [MaxTriesExceededException('Blocked'), _publication_search_page(), malformed,
+                 blocked_page, _publication_search_page('Recovered')]
+        with patch.object(self.navigator, '_get_page', side_effect=pages) as fetch:
+            with self.assertRaises(MaxTriesExceededException):
+                self.scholarly.search_pubs('paper')
+            self.assertEqual(list(self.scholarly.search_pubs('paper')), [])
+            self.scholarly.search_pubs('paper')
+            self.scholarly.search_pubs('paper')
+            self.assertEqual(self._publication_title('paper'), 'Recovered')
+            self.assertEqual(self._publication_title('paper'), 'Recovered')
+        self.assertEqual(fetch.call_count, 5)
+
+    def test_clearing_cache_during_a_fetch_does_not_resurrect_its_response(self):
+        self.scholarly.set_cache(ttl=60)
+
+        def fetch_and_clear(url):
+            self.scholarly.clear_cache()
+            fetch.side_effect = None
+            fetch.return_value = _publication_search_page('Fresh')
+            return _publication_search_page('Before clear')
+
+        with patch.object(self.navigator, '_get_page', side_effect=fetch_and_clear) as fetch:
+            self.assertEqual(self._publication_title('paper'), 'Before clear')
+            self.assertEqual(self._publication_title('paper'), 'Fresh')
+            self.assertEqual(self._publication_title('paper'), 'Fresh')
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_replacing_configured_proxies_invalidates_cached_results(self):
+        self.scholarly.set_cache(ttl=60)
+        pages = [_publication_search_page('Before'), _publication_search_page('After')]
+        with patch.multiple(self.navigator, pm1=self.navigator.pm1, pm2=self.navigator.pm2,
+                            _session1=self.navigator._session1, _session2=self.navigator._session2), \
+                patch.object(self.navigator, '_get_page', side_effect=pages) as fetch:
+            self.assertEqual(self._publication_title('paper'), 'Before')
+            self.scholarly.use_proxy(Mock(), Mock())
+            self.assertEqual(self._publication_title('paper'), 'After')
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_invalid_cache_settings_are_rejected(self):
+        for options in ({'ttl': 0}, {'ttl': -1}, {'ttl': float('inf')}, {'ttl': float('nan')},
+                        {'ttl': 10, 'max_entries': 0}, {'ttl': 10, 'max_entries': 2.5}):
+            with self.subTest(options=options):
+                with self.assertRaises(ValueError):
+                    self.scholarly.set_cache(**options)
+
+
 class TestPublicationLinks(unittest.TestCase):
     def test_known_zero_citations_never_fetches_the_publication_or_citation_page(self):
         from scholarly import scholarly

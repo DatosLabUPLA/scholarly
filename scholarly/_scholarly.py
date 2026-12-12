@@ -88,6 +88,20 @@ class _Scholarly:
         """Set timeout period in seconds for scholarly"""
         self.__nav.set_timeout(timeout)
 
+    def set_cache(self, ttl: Optional[float] = None, max_entries: int = 128) -> None:
+        """Configure the process-local cache for publication and author searches.
+
+        Use a positive TTL in seconds to cache result pages, or None to disable
+        the cache. Changing the settings discards any previously cached pages.
+        Empty or blocked pages are fetched again on the next search. When the
+        cache reaches max_entries, it evicts the least recently used page.
+        """
+        self.__nav.set_cache(ttl, max_entries)
+
+    def clear_cache(self) -> None:
+        """Discard cached search pages while retaining the cache settings."""
+        self.__nav.clear_cache()
+
     def search_pubs(self,
                     query: str, patents: bool = True,
                     citations: bool = True, year_low: Optional[int] = None,

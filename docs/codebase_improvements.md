@@ -119,9 +119,10 @@ Publications expose `author_id` in source byline order, with an empty string for
 
 Publication search iterators expose `reported_total` as Scholar's first available result count and `observed_count` as the number of records yielded so far. `total_results` keeps its initial-page behavior. Reading the counters does not fetch more pages. [Upstream #524](https://github.com/scholarly-python-package/scholarly/issues/524)
 
+Enable the process-local search cache with `scholarly.set_cache(ttl=300, max_entries=128)`. It is off by default and retains successful, nonempty search pages in memory for the configured seconds. Use `scholarly.clear_cache()` to force fresh results or `scholarly.set_cache()` to disable caching. Changing proxy settings clears the cache. [Upstream #518](https://github.com/scholarly-python-package/scholarly/issues/518)
+
 | Item | Acceptance criteria |
 | --- | --- |
-| Local cache ([#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |
 | Organization lookup ([#588](https://github.com/scholarly-python-package/scholarly/issues/588), [#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Verify that the source explicitly associates an organization ID with a name before exposing a lookup. Require affiliation metadata from the source before offering a publication filter by organization or country. |
 | Additional sources ([SerpAPI #425](https://github.com/scholarly-python-package/scholarly/issues/425), [legal opinions #505](https://github.com/scholarly-python-package/scholarly/issues/505)) | Evaluate each separately. Use an explicit provider with its own response fixtures for SerpAPI, and identify a source that permits programmatic access before designing a legal-opinions parser. |
 | MCP ([#593](https://github.com/scholarly-python-package/scholarly/pull/593)) | Defer until empty-result handling is stable. Start with an optional local `stdio` server, enforce finite limits and test startup and tools with a simulated backend. |

@@ -2,8 +2,10 @@ from __future__ import absolute_import
 from __future__ import division
 from __future__ import print_function
 from __future__ import unicode_literals
+from threading import Lock
 from typing import Generator, Optional
 from ._proxy_generator import ProxyGenerator, MaxTriesExceededException, DOSException
+from ._search_cache import _SearchCache
 
 from bs4 import BeautifulSoup
 
@@ -14,10 +16,13 @@ import time
 from requests.exceptions import Timeout
 from httpx import TimeoutException
 from selenium.webdriver.common.by import By
-from .publication_parser import _SearchScholarIterator
+from .publication_parser import _PUBLICATION_CACHE_SELECTOR, _SearchScholarIterator
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser
 from .data_types import Author, Publication, PublicationSource, ProxyMode
+
+
+_AUTHOR_CACHE_SELECTOR = 'div.gsc_1usr h3[class*="name"] a[href]'
 
 
 class Singleton(type):
@@ -38,6 +43,8 @@ class Navigator(object, metaclass=Singleton):
         self.logger = logging.getLogger('scholarly')
         self._TIMEOUT = 5
         self._max_retries = 5
+        self._search_cache = None
+        self._cache_config_lock = Lock()
         # A Navigator instance has two proxy managers, each with their session.
         # `pm1` manages the primary, premium proxy.
         # `pm2` manages the secondary, inexpensive proxy.
@@ -58,6 +65,18 @@ class Navigator(object, metaclass=Singleton):
         if timeout >= 0:
             self._TIMEOUT = timeout
 
+    def set_cache(self, ttl: Optional[float], max_entries: int) -> None:
+        cache = _SearchCache(ttl, max_entries) if ttl is not None else None
+        with self._cache_config_lock:
+            self._search_cache = cache
+
+    def clear_cache(self) -> None:
+        with self._cache_config_lock:
+            cache = self._search_cache
+            if cache is not None:
+                # In-flight requests can only write to the discarded cache.
+                self._search_cache = _SearchCache(cache.ttl, cache.max_entries)
+
     def use_proxy(self, pg1: ProxyGenerator, pg2: ProxyGenerator = None):
         if pg1 is not None:
             self.pm1 = pg1
@@ -74,6 +93,7 @@ class Navigator(object, metaclass=Singleton):
 
         self._session1 = self.pm1.get_session()
         self._session2 = self.pm2.get_session()
+        self.clear_cache()
 
     def _new_session(self, premium=True, **kwargs):
         self.got_403 = False
@@ -243,11 +263,26 @@ class Navigator(object, metaclass=Singleton):
             raise DOSException()
         return any([got_id(i) for i in _CAPTCHA_IDS])
 
-    def _get_soup(self, url: str) -> BeautifulSoup:
+    def _can_cache_search_page(self, soup: BeautifulSoup, selector: str) -> bool:
+        if not soup.select_one(selector):
+            return False
+        try:
+            return not self._has_captcha(lambda value: soup.find(id=value), lambda value: soup.find(class_=value))
+        except DOSException:
+            return False
+
+    def _get_soup(self, url: str, *, cache_selector: Optional[str] = None) -> BeautifulSoup:
         """Return the BeautifulSoup for a page on scholar.google.com"""
-        html = self._get_page('https://scholar.google.com{0}'.format(url))
-        html = html.replace(u'\xa0', u' ')
+        selector = cache_selector or ''
+        cache = self._search_cache if selector else None
+        key = (url, selector)
+        cached_html = cache.get(key) if cache is not None else None
+        html = cached_html
+        if html is None:
+            html = self._get_page('https://scholar.google.com{0}'.format(url)).replace(u'\xa0', u' ')
         res = BeautifulSoup(html, 'html.parser')
+        if cache is not None and cached_html is None and self._can_cache_search_page(res, selector):
+            cache.store(key, html)
         try:
             self.publib = res.find('div', id='gs_res_glb').get('data-sva')
         except Exception:
@@ -256,7 +291,7 @@ class Navigator(object, metaclass=Singleton):
 
     def search_authors(self, url: str) -> Generator[Author, None, None]:
         """Generator that returns Author objects from the author search page"""
-        soup = self._get_soup(url)
+        soup = self._get_soup(url, cache_selector=_AUTHOR_CACHE_SELECTOR)
 
         author_parser = AuthorParser(self)
         while True:
@@ -271,7 +306,7 @@ class Navigator(object, metaclass=Singleton):
                 self.logger.info("Loading next page of authors")
                 url = next_button['onclick'][17:-1]
                 url = codecs.getdecoder("unicode_escape")(url)[0]
-                soup = self._get_soup(url)
+                soup = self._get_soup(url, cache_selector=_AUTHOR_CACHE_SELECTOR)
             else:
                 self.logger.info("No more author pages")
                 break
@@ -286,7 +321,7 @@ class Navigator(object, metaclass=Singleton):
         :type filled: bool, optional
         :returns: the first publication, or None when the page has no results
         """
-        soup = self._get_soup(url)
+        soup = self._get_soup(url, cache_selector=_PUBLICATION_CACHE_SELECTOR)
         row = soup.find('div', class_='gs_or')
         if row is None:
             return None

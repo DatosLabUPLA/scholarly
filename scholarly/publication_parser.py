@@ -24,6 +24,7 @@ _REPORTED_RESULT_COUNT = re.compile(
     r"^\s*(?:page\s+[0-9]+\s+of\s+)?(?:about\s+)?([0-9]+(?:[,.\s'’]+[0-9]+)*)\s+results?\b",
     re.IGNORECASE,
 )
+_PUBLICATION_CACHE_SELECTOR = 'div.gs_r.gs_or.gs_scl[data-rp] div.gs_ri h3.gs_rt, div.gsc_mpat_ttl a[href]'
 
 _BIB_MAPPING = {
     'ENTRYTYPE': 'pub_type',
@@ -161,7 +162,7 @@ class _SearchScholarIterator(object):
 
     def _load_url(self, url: str):
         # this is temporary until setup json file
-        self._soup = self._nav._get_soup(url)
+        self._soup = self._nav._get_soup(url, cache_selector=_PUBLICATION_CACHE_SELECTOR)
         self._pos = 0
         self._rows = self._soup.select("div.gs_r.gs_or.gs_scl, div.gsc_mpat_ttl")
         if self.reported_total is None and not self._soup.find('div', class_='gs_pda'):
