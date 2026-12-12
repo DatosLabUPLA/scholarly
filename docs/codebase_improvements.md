@@ -39,19 +39,10 @@ coverage incrementally as annotations are added to the remaining modules.
 
 ---
 
-## 5) Documentation and contributor experience upgrades (medium impact, low effort)
+## 5) Contributor guide
 
-### Current state
-- README and docs are comprehensive but test execution guidance assumes network-dependent flows.
-- Contributor guidance could more clearly separate quick local checks from full integration validation.
-
-### Why improve
-- Faster onboarding and fewer false-negative test runs for external contributors.
-
-### Recommended actions
-1. Add a short “Local development quick checks” section with deterministic commands.
-2. Document required environment variables/services for each integration test category.
-3. Add troubleshooting notes for common proxy/network failures.
+The [contributor guide](../.github/CONTRIBUTING.md) lists default local checks,
+the live opt-in, credentials by integration and proxy diagnostic fields.
 
 ---
 
