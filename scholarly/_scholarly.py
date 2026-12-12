@@ -7,7 +7,7 @@ import csv
 import pprint
 import datetime
 import re
-from typing import Dict, Generator, List, Optional, Union
+from typing import Dict, Generator, Iterator, List, Optional, Union
 from ._navigator import Navigator
 from ._proxy_generator import ProxyGenerator
 from dotenv import find_dotenv, load_dotenv
@@ -272,9 +272,9 @@ class _Scholarly:
 
         return years
 
-    def citedby(self, object: Publication)->_SearchScholarIterator:
+    def citedby(self, object: Publication) -> Optional[Iterator[Publication]]:
         """Searches Google Scholar for other articles that cite this Publication
-        and returns a Publication generator.
+        and returns an iterator that is empty when there are no citations.
 
         :param object: The Publication object for the bibtex exportation
         :type object: Publication
@@ -284,7 +284,8 @@ class _Scholarly:
             self.logger.warning("Object not supported for bibtex exportation")
             return
 
-        if object["num_citations"] <= 1000:
+        citation_count = object.get('num_citations')
+        if citation_count is None or citation_count <= 1000:
             return PublicationParser(self.__nav).citedby(object)
 
         self.logger.debug("Since the paper titled %s has %d citations (>1000), "

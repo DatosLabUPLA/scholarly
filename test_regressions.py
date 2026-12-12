@@ -229,6 +229,53 @@ class TestSearchResults(unittest.TestCase):
                 get_page.assert_called_once()
 
 
+class TestPublicationLinks(unittest.TestCase):
+    def test_known_zero_citations_never_fetches_the_publication_or_citation_page(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        with patch.object(Navigator(), '_get_page') as get_page:
+            for source in (PublicationSource.AUTHOR_PUBLICATION_ENTRY, PublicationSource.PUBLICATION_SEARCH_SNIPPET):
+                with self.subTest(source=source):
+                    publication = {'container_type': 'Publication', 'source': source, 'bib': {},
+                                   'filled': False, 'num_citations': 0, 'author_pub_id': 'author:paper',
+                                   'url_scholarbib': '/scholar?output=cite'}
+                    self.assertEqual(list(scholarly.citedby(publication)), [])
+        get_page.assert_not_called()
+
+    def test_unknown_citation_count_can_be_resolved_from_a_profile(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        publication = {'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                       'bib': {}, 'filled': False, 'author_pub_id': 'author:paper'}
+        with patch.object(Navigator(), '_get_page', return_value='<div id="gsc_oci_title">Paper</div>') as get_page:
+            self.assertEqual(list(scholarly.citedby(publication)), [])
+        get_page.assert_called_once()
+        self.assertIn('citation_for_view=author:paper', get_page.call_args.args[0])
+
+    def test_positive_citations_still_use_the_citation_url(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        html = '''
+            <div id="gs_res_glb" data-sva="/save?id={id}"></div>
+            <div class="gs_r gs_or gs_scl" data-cid="citing" data-rp="0">
+              <div class="gs_ri"><h3 class="gs_rt">Citing Article</h3>
+                <div class="gs_a">A Author - example.org</div><div class="gs_fl"></div>
+              </div>
+            </div>
+        '''
+        publication = {'container_type': 'Publication', 'source': PublicationSource.PUBLICATION_SEARCH_SNIPPET,
+                       'filled': True, 'num_citations': 1, 'citedby_url': '/scholar?cites=42'}
+        with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+            self.assertEqual([record['bib']['title'] for record in scholarly.citedby(publication)], ['Citing Article'])
+        get_page.assert_called_once_with('https://scholar.google.com/scholar?cites=42')
+
+
 class TestRequestAttempts(unittest.TestCase):
     def setUp(self):
         from scholarly._navigator import Navigator

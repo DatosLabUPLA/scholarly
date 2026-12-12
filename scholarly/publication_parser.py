@@ -1,4 +1,5 @@
 import re
+from typing import Iterator
 from urllib.parse import parse_qs, urlsplit
 import arrow
 from ._bibtex import format_entry, parse_entry
@@ -402,7 +403,7 @@ class PublicationParser(object):
         return publication
 
 
-    def citedby(self, publication: Publication) -> _SearchScholarIterator or list:
+    def citedby(self, publication: Publication) -> Iterator[Publication]:
         """Searches Google Scholar for other articles that cite this Publication and
         returns a Publication generator.
 
@@ -412,9 +413,12 @@ class PublicationParser(object):
         :getter: Returns a Generator of Publications that cited the current.
         :type: Iterator[:class:`Publication`]
         """
+        if publication.get('num_citations') == 0:
+            return iter(())
         if not publication['filled']:
             publication = self.fill(publication)
-        return _SearchScholarIterator(self.nav, publication['citedby_url'])
+        url = publication.get('citedby_url')
+        return _SearchScholarIterator(self.nav, url) if url else iter(())
 
     def bibtex(self, publication: Publication) -> str:
         """Returns the publication as a Bibtex entry
