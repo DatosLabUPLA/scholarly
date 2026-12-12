@@ -34,6 +34,36 @@ class TestBibtexInstallation(unittest.TestCase):
         self.assertIn('url = {https://example.org/article}', result)
 
 
+class TestSearchResults(unittest.TestCase):
+    def test_a_result_with_an_extra_class_is_returned_once_in_page_order(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        html = '''
+            <div id="gs_res_glb" data-sva="/save?id={id}"></div>
+            <div class="gs_r gs_or gs_scl gs_fmar" data-cid="first" data-rp="0">
+              <div class="gs_ri">
+                <h3 class="gs_rt">First Article</h3>
+                <div class="gs_a">A Author - example.org</div>
+                <div class="gs_fl"></div>
+              </div>
+            </div>
+            <div class="gs_r gs_or gs_scl" data-cid="second" data-rp="1">
+              <div class="gs_ri">
+                <h3 class="gs_rt">Second Article</h3>
+                <div class="gs_a">B Author - example.org</div>
+                <div class="gs_fl"></div>
+              </div>
+            </div>
+        '''
+        with patch.object(Navigator(), '_get_page', return_value=html):
+            results = scholarly.search_pubs('article')
+            titles = [publication['bib']['title'] for publication in results]
+
+        self.assertEqual(titles, ['First Article', 'Second Article'])
+        self.assertEqual(results.total_results, 2)
+
+
 class _ProxyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append(('GET', self.path))
