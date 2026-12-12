@@ -23,6 +23,7 @@ jobs:
       - run: >-
           python -m unittest -v test_regressions.TestBibtexInstallation
           test_regressions.TestAuthorProfileBibtex test_regressions.TestBibtexDoi
+          test_regressions.TestPublicationAbstract
   lint:
     uses: ./.github/workflows/lint.yaml
   build:

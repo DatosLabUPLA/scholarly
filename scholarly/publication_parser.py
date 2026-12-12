@@ -310,12 +310,17 @@ class PublicationParser(object):
         return publication
 
 
-    def fill(self, publication: Publication)->Publication:
+    def fill(self, publication: Publication, *, include_abstract: bool = True) -> Publication:
         """Populate the Publication with information from its profile
 
         :param publication: Scholar or Citation publication container object that is not filled
         :type publication: PublicationCitation or PublicationScholar
+        :param include_abstract: whether to keep the abstract in the bibliographic metadata
         """
+        if not include_abstract and publication.get('filled'):
+            publication['bib'].pop('abstract', None)
+            return publication
+
         if publication['source'] == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
             url = _CITATIONPUB.format(publication['author_pub_id'])
             soup = self.nav._get_soup(url)
@@ -375,7 +380,7 @@ class PublicationParser(object):
                         match = re.search(r'\d{4}', val.text)
                         publication['bib']['pub_year'] = match.group() if match else ""
                     publication['bib']['pub_date'] = val.text
-                elif key == 'description':
+                elif key == 'description' and include_abstract:
                     # try to find all the gsh_csp if they exist
                     abstract = val.find_all(class_='gsh_csp')
                     result = ""
@@ -434,6 +439,8 @@ class PublicationParser(object):
                 raise ValueError('The citation menu contains no BibTeX link.')
             publication['bib'].update(parsed_bib)
             publication['filled'] = True
+        if not include_abstract:
+            publication['bib'].pop('abstract', None)
         return publication
 
 

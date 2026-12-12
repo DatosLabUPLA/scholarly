@@ -282,6 +282,60 @@ class TestBibtexDoi(unittest.TestCase):
                 get_page.assert_called_once()
 
 
+class TestPublicationAbstract(unittest.TestCase):
+    def test_author_publication_fill_can_skip_its_description(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        html = ('<div id="gsc_oci_title">Paper</div><div class="gs_scl">'
+                '<div class="gsc_oci_field">Description</div>'
+                '<div class="gsc_oci_value"><div class="gsh_csp">Abstract: Profile summary</div></div></div>')
+        for sections in ([], ['no_abstract']):
+            with self.subTest(sections=sections):
+                publication = {'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                               'author_pub_id': 'author:paper', 'filled': False, 'bib': {}}
+                with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+                    self.assertIs(scholarly.fill(publication, sections=sections), publication)
+                self.assertEqual(publication['bib']['title'], 'Paper')
+                self.assertTrue(publication['filled'])
+                if sections:
+                    self.assertNotIn('abstract', publication['bib'])
+                else:
+                    self.assertEqual(publication['bib']['abstract'], 'Profile summary')
+                get_page.assert_called_once()
+
+    def test_search_publication_fill_omits_both_old_and_downloaded_abstracts(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        publication = {'container_type': 'Publication', 'source': PublicationSource.PUBLICATION_SEARCH_SNIPPET,
+                       'filled': False, 'bib': {'abstract': 'Search summary'},
+                       'url_scholarbib': '/scholar?output=cite'}
+        menu = '<a class="gs_citi" href="https://example.org/paper.bib">BibTeX</a>'
+        bibtex = '@article{paper, title={Paper}, abstract={Full summary}}'
+        with patch.object(Navigator(), '_get_page', side_effect=[menu, bibtex]) as get_page:
+            self.assertIs(scholarly.fill(publication, sections=['no_abstract']), publication)
+
+        self.assertNotIn('abstract', publication['bib'])
+        self.assertEqual(publication['bib']['bib_id'], 'paper')
+        self.assertEqual(get_page.call_count, 2)
+
+    def test_omitting_an_abstract_from_a_filled_record_is_local(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        publication = {'container_type': 'Publication', 'source': PublicationSource.PUBLICATION_SEARCH_SNIPPET,
+                       'filled': True, 'bib': {'title': 'Paper', 'abstract': 'Stored summary'}}
+        with patch.object(Navigator(), '_get_page') as get_page:
+            self.assertIs(scholarly.fill(publication, sections=['no_abstract']), publication)
+
+        self.assertEqual(publication['bib'], {'title': 'Paper'})
+        get_page.assert_not_called()
+
+
 class TestSearchResults(unittest.TestCase):
     def test_a_result_with_an_extra_class_is_returned_once_in_page_order(self):
         from scholarly import scholarly

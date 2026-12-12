@@ -217,6 +217,7 @@ class _Scholarly:
         :param object: the Author or Publication object that needs to get filled
         :type object: Author or Publication
         :param sections: the sections that the user wants filled for an Author object. This can be: ['basics', 'indices', 'counts', 'coauthors', 'publications', 'public_access']
+                         For Publication objects, include 'no_abstract' to omit the abstract field.
         :type sections: list
         :param sortby: if the object is an author, select the order of the citations in the author page. Either by 'citedby' or 'year'. Defaults to 'citedby'.
         :type sortby: string
@@ -236,7 +237,7 @@ class _Scholarly:
                 raise ValueError("Incorrect input")
         elif object['container_type'] == "Publication":
             publication_parser = PublicationParser(self.__nav)
-            object = publication_parser.fill(object)
+            object = publication_parser.fill(object, include_abstract='no_abstract' not in (sections or ()))
         return object
 
     def bibtex(self, object: Publication)->str:
