@@ -1,6 +1,7 @@
 import csv
 import unittest
 from email.utils import formatdate
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -465,6 +466,73 @@ class TestSearchResults(unittest.TestCase):
                 with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
                     self.assertIsNone(scholarly.search_single_pub('unmatched title', filled=filled))
                 get_page.assert_called_once()
+
+
+def _publication_search_page(*titles, summary=None, next_url=None):
+    rows = ''.join(f'''
+        <div class="gs_r gs_or gs_scl" data-cid="paper{index}" data-rp="{index}">
+          <div class="gs_ri"><h3 class="gs_rt">{escape(title)}</h3>
+            <div class="gs_a">A Author - example.org</div><div class="gs_fl"></div>
+          </div>
+        </div>''' for index, title in enumerate(titles))
+    counter = f'<div class="gs_ab_mdw">{escape(summary)}</div>' if summary is not None else ''
+    next_page = f'<a href="{escape(next_url)}"><span class="gs_ico gs_ico_nav_next"></span></a>' if next_url else ''
+    return f'<div id="gs_res_glb" data-sva="/save?id={{id}}">{counter}{rows}{next_page}</div>'
+
+
+class TestPublicationCounts(unittest.TestCase):
+    def test_reported_total_stays_separate_from_consumed_results(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        pages = [
+            _publication_search_page('First', 'Second', summary='About 1,234 results', next_url='/scholar?start=2'),
+            _publication_search_page('Third', summary='Page 2 of about 1,200 results'),
+        ]
+        with patch.object(Navigator(), '_get_page', side_effect=pages) as get_page:
+            results = scholarly.search_pubs('paper')
+            self.assertEqual(results.reported_total, 1234)
+            self.assertEqual(results.total_results, 1234)
+            self.assertEqual(results.observed_count, 0)
+            self.assertEqual(next(results)['bib']['title'], 'First')
+            self.assertEqual(results.observed_count, 1)
+            get_page.assert_called_once()
+            self.assertEqual([pub['bib']['title'] for pub in results], ['Second', 'Third'])
+
+        self.assertEqual(results.reported_total, 1234)
+        self.assertEqual(results.observed_count, 3)
+        self.assertEqual(get_page.call_count, 2)
+
+    def test_reported_count_can_appear_on_a_later_page_without_changing_legacy_total(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        pages = [
+            _publication_search_page('First', next_url='/scholar?start=1'),
+            _publication_search_page('Second', summary='Page 2 of about 1’234 results'),
+        ]
+        with patch.object(Navigator(), '_get_page', side_effect=pages):
+            results = scholarly.search_pubs('paper')
+            self.assertIsNone(results.reported_total)
+            self.assertEqual(results.total_results, 1)
+            self.assertEqual(len(list(results)), 2)
+
+        self.assertEqual(results.reported_total, 1234)
+        self.assertEqual(results.observed_count, 2)
+        self.assertEqual(results.total_results, 1)
+
+    def test_explicit_zero_is_distinct_from_a_missing_or_unreadable_total(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for summary, reported in ((None, None), ('0 results', 0), ('0.05 seconds', None)):
+            with self.subTest(summary=summary):
+                with patch.object(Navigator(), '_get_page', return_value=_publication_search_page(summary=summary)):
+                    results = scholarly.search_pubs('no match')
+                    self.assertEqual(list(results), [])
+                self.assertEqual(results.reported_total, reported)
+                self.assertEqual(results.observed_count, 0)
+                self.assertEqual(results.total_results, 0)
 
 
 class TestPublicationLinks(unittest.TestCase):

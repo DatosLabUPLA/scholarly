@@ -117,9 +117,11 @@ Use `scholarly.fill(publication, sections=['no_abstract'])` to omit the abstract
 
 Publications expose `author_id` in source byline order, with an empty string for an unlinked author. IDs come from links already present in search results or author profile pages. Use `scholarly.search_author_id()` for an explicit profile lookup. [Upstream #538](https://github.com/scholarly-python-package/scholarly/issues/538)
 
+Publication search iterators expose `reported_total` as Scholar's first available result count and `observed_count` as the number of records yielded so far. `total_results` keeps its initial-page behavior. Reading the counters does not fetch more pages. [Upstream #524](https://github.com/scholarly-python-package/scholarly/issues/524)
+
 | Item | Acceptance criteria |
 | --- | --- |
-| Counts and cache ([#524](https://github.com/scholarly-python-package/scholarly/issues/524), [#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Distinguish the reported total from the number of records observed. Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |
+| Local cache ([#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |
 | Organization lookup ([#588](https://github.com/scholarly-python-package/scholarly/issues/588), [#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Verify that the source explicitly associates an organization ID with a name before exposing a lookup. Require affiliation metadata from the source before offering a publication filter by organization or country. |
 | Additional sources ([SerpAPI #425](https://github.com/scholarly-python-package/scholarly/issues/425), [legal opinions #505](https://github.com/scholarly-python-package/scholarly/issues/505)) | Evaluate each separately. Use an explicit provider with its own response fixtures for SerpAPI, and identify a source that permits programmatic access before designing a legal-opinions parser. |
 | MCP ([#593](https://github.com/scholarly-python-package/scholarly/pull/593)) | Defer until empty-result handling is stable. Start with an optional local `stdio` server, enforce finite limits and test startup and tools with a simulated backend. |

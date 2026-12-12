@@ -20,6 +20,10 @@ _DOI_NAME = re.compile(r'10\.[0-9]+(?:\.[0-9]+)*/[^\s\x00-\x1f\x7f]+')
 _DOI_HOSTS = ('doi.org', 'dx.doi.org')
 _AUTHOR_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
 _SEARCH_AUTHOR_NOISE = re.compile(r'\d|Proceedings|Conference|Journal|Transactions|[()\[\]]')
+_REPORTED_RESULT_COUNT = re.compile(
+    r"^\s*(?:page\s+[0-9]+\s+of\s+)?(?:about\s+)?([0-9]+(?:[,.\s'’]+[0-9]+)*)\s+results?\b",
+    re.IGNORECASE,
+)
 
 _BIB_MAPPING = {
     'ENTRYTYPE': 'pub_type',
@@ -147,8 +151,12 @@ class _SearchScholarIterator(object):
         self._url = url
         self._pubtype = PublicationSource.PUBLICATION_SEARCH_SNIPPET if "/scholar?" in url else PublicationSource.JOURNAL_CITATION_LIST
         self._nav = nav
+        self.reported_total = None
+        self.observed_count = 0
         self._load_url(url)
-        self.total_results = self._get_total_results()
+        self.total_results = self.reported_total
+        if self.total_results is None and not self._soup.find('div', class_='gs_pda'):
+            self.total_results = len(self._rows)
         self.pub_parser = PublicationParser(self._nav)
 
     def _load_url(self, url: str):
@@ -156,18 +164,15 @@ class _SearchScholarIterator(object):
         self._soup = self._nav._get_soup(url)
         self._pos = 0
         self._rows = self._soup.select("div.gs_r.gs_or.gs_scl, div.gsc_mpat_ttl")
+        if self.reported_total is None and not self._soup.find('div', class_='gs_pda'):
+            self.reported_total = self._get_reported_total()
 
-    def _get_total_results(self):
-        if self._soup.find("div", class_="gs_pda"):
-            return None
-
-        for x in self._soup.find_all('div', class_='gs_ab_mdw'):
-            # Accounting for different thousands separators:
-            # comma, dot, space, apostrophe
-            match = re.match(pattern=r'(^|\s*About)\s*([0-9,\.\s’]+)', string=x.text)
+    def _get_reported_total(self) -> Optional[int]:
+        for summary in self._soup.find_all('div', class_='gs_ab_mdw'):
+            match = _REPORTED_RESULT_COUNT.match(summary.get_text(' '))
             if match:
-                return int(re.sub(pattern=r'[,\.\s’]',repl='', string=match.group(2)))
-        return len(self._rows)
+                return int(re.sub(r'[^0-9]', '', match[1]))
+        return None
 
     # Iterator protocol
 
@@ -179,6 +184,7 @@ class _SearchScholarIterator(object):
             row = self._rows[self._pos]
             self._pos += 1
             res = self.pub_parser.get_publication(row, self._pubtype)
+            self.observed_count += 1
             return res
         elif self._soup.find(class_='gs_ico gs_ico_nav_next'):
             url = self._soup.find(

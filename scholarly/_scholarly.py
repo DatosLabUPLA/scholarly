@@ -115,6 +115,11 @@ class _Scholarly:
         :returns: Generator of Publication objects
         :rtype: Iterator[:class:`Publication`]
 
+        ``reported_total`` is the first result count shown by Google Scholar, or
+        ``None`` if no count has been found. ``observed_count`` records how many
+        publications the iterator has yielded. Neither fetches more results.
+        ``total_results`` retains the count or fallback from the initial page.
+
         :Example::
 
         .. testcode::
@@ -318,10 +323,10 @@ class _Scholarly:
         pub_id = m.group()[6:]
         for y_hi, y_lo in years:
             sub_citations = self.search_citedby(publication_id=pub_id, year_low=y_lo, year_high=y_hi)
-            if sub_citations.total_results and (sub_citations.total_results > 1000):
+            if sub_citations.reported_total is not None and sub_citations.reported_total > 1000:
                 self.logger.warn("The paper titled %s has %d citations in the year %d. "
                                  "Due to the limitation in Google Scholar, fetching only 1000 results "
-                                 "from that year.", object["bib"]["title"], sub_citations.total_results, y_lo)
+                                 "from that year.", object["bib"]["title"], sub_citations.reported_total, y_lo)
             yield from sub_citations
 
     def search_author_id(self, id: str, filled: bool = False, sortby: str = "citedby", publication_limit: int = 0)->Author:
