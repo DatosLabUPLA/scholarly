@@ -107,9 +107,10 @@ BibTeX export from author profiles now fetches supplemental data only during exp
 
 Browser cookie transfer now preserves domain, path, secure and expiry attributes. Offline tests cover both transfer directions, exclude unrelated domains, and verify that HTTPX proxy routing stays unchanged. [Upstream #581](https://github.com/scholarly-python-package/scholarly/pull/581)
 
+An empty single-publication search returns `None`. Missing citations and related-article links return empty iterators without requesting unavailable pages.
+
 | Item | Acceptance criteria |
 | --- | --- |
-| Empty search and unusable links | Cover zero results for single-publication search, zero citations, and absent related-article links before adding callers that expect empty result sets. |
 | CSV exports | Cover Windows line endings, Unicode and failed writes. A failed write is distinguishable from a saved file. |
 | DOI export ([#499](https://github.com/scholarly-python-package/scholarly/issues/499)) | Export an explicit DOI from available metadata. Preserve output for records without a DOI and verify that export makes no additional requests. |
 | Abstract and author metadata ([#539](https://github.com/scholarly-python-package/scholarly/issues/539), [#538](https://github.com/scholarly-python-package/scholarly/issues/538)) | Make abstract omission optional. Expose existing author IDs or links, and make full profile retrieval opt-in. |

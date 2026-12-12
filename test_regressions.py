@@ -275,6 +275,41 @@ class TestPublicationLinks(unittest.TestCase):
             self.assertEqual([record['bib']['title'] for record in scholarly.citedby(publication)], ['Citing Article'])
         get_page.assert_called_once_with('https://scholar.google.com/scholar?cites=42')
 
+    def test_related_search_does_not_refetch_records_that_cannot_supply_a_link(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        with patch.object(Navigator(), '_get_page') as get_page:
+            for source, filled in ((PublicationSource.AUTHOR_PUBLICATION_ENTRY, True),
+                                   (PublicationSource.PUBLICATION_SEARCH_SNIPPET, False)):
+                with self.subTest(source=source, filled=filled):
+                    publication = {'container_type': 'Publication', 'source': source, 'filled': filled,
+                                   'bib': {}, 'author_pub_id': 'author:paper'}
+                    self.assertEqual(list(scholarly.get_related_articles(publication)), [])
+        get_page.assert_not_called()
+
+    def test_related_search_fills_an_author_publication_once(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        for link in ('', '<a href="/scholar?q=related:x:scholar.google.com/">Related articles</a>'):
+            with self.subTest(link=link):
+                publication = {'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                               'filled': False, 'bib': {}, 'author_pub_id': 'author:paper'}
+                html = ('<div id="gsc_oci_title">Paper</div><div class="gs_scl">'
+                        '<div class="gsc_oci_field">Scholar articles</div>'
+                        f'<div class="gsc_oci_value">{link}</div></div>')
+                with patch.object(Navigator(), '_get_page', side_effect=[html, '<html></html>']) as get_page:
+                    self.assertEqual(list(scholarly.get_related_articles(publication)), [])
+                urls = [request.args[0] for request in get_page.call_args_list]
+                self.assertIn('citation_for_view=author:paper', urls[0])
+                if link:
+                    self.assertEqual(urls[1:], ['https://scholar.google.com/scholar?q=related:x:scholar.google.com/'])
+                else:
+                    self.assertEqual(len(urls), 1)
+
 
 class TestRequestAttempts(unittest.TestCase):
     def setUp(self):

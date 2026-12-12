@@ -444,23 +444,25 @@ class _Scholarly:
         """
         return self.__nav.search_authors(url)
 
-    def get_related_articles(self, object: Publication)->_SearchScholarIterator:
+    def get_related_articles(self, object: Publication) -> Optional[Iterator[Publication]]:
         """
         Search google scholar for related articles to a specific publication.
 
         :param object: Publication object used to get the related articles
         :type object: Publication
+        :returns: an iterator that is empty when the publication has no related-articles link
         """
         if object['container_type'] != 'Publication':
             self.logger.warning("Not a publication object")
             return
 
-        if object['source'] == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
-            if 'url_related_articles' not in object.keys():
-                object = self.fill(object)
-            return self.__nav.search_publications(object['url_related_articles'])
-        elif object['source'] == PublicationSource.PUBLICATION_SEARCH_SNIPPET:
-            return self.__nav.search_publications(object['url_related_articles'])
+        source = object['source']
+        if source not in (PublicationSource.AUTHOR_PUBLICATION_ENTRY, PublicationSource.PUBLICATION_SEARCH_SNIPPET):
+            return
+        url = object.get('url_related_articles')
+        if not url and source == PublicationSource.AUTHOR_PUBLICATION_ENTRY and not object.get('filled'):
+            url = self.fill(object).get('url_related_articles')
+        return self.__nav.search_publications(url) if url else iter(())
 
     def pprint(self, object: Author or Publication)->None:
         """Pretty print an Author or Publication container object
