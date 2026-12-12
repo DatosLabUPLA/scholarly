@@ -119,6 +119,7 @@ class BibEntry(TypedDict, total=False):
     :param number: NA number of a publication
     :param pages: range of pages
     :param publisher: The publisher's name
+    :param doi: DOI name, when present in the bibliographic metadata
     :param citation: Formatted citation string, usually containing journal name, volume and page numbers (source: AUTHOR_PUBLICATION_ENTRY)
     :param pub_url: url of the website providing the publication
     """
@@ -134,6 +135,7 @@ class BibEntry(TypedDict, total=False):
     number: str
     pages: str
     publisher: str
+    doi: str
     citation: str
 
 
@@ -187,6 +189,7 @@ class Publication(TypedDict, total=False):
                            (source: AUTHOR_PUBLICATION_ENTRY)
     :param eprint_url: digital version of the Publication. Usually it is a pdf.
     :param pub_url: url of the website providing the publication
+    :param doi: optional DOI supplied with publication metadata
     :param author_pub_id: The id of the paper on Google Scholar from an author page. Comes from the
                           parameter "citation_for_view=PA9La6oAAAAJ:YsMSGLbcyi4C". It combines the
                           author id, together with a publication id. It may corresponds to a merging
@@ -217,6 +220,7 @@ class Publication(TypedDict, total=False):
     mandates: List[Mandate]
     eprint_url: str
     pub_url: str
+    doi: str
     url_add_sclib: str
     url_related_articles: str
     url_scholarbib: str

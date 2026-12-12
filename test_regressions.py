@@ -189,6 +189,99 @@ class TestAuthorProfileBibtex(unittest.TestCase):
         self.assertIn('@misc{author:entry,', result)
 
 
+class TestBibtexDoi(unittest.TestCase):
+    def _publication(self, **fields):
+        from scholarly.data_types import PublicationSource
+
+        publication = {
+            'container_type': 'Publication', 'source': PublicationSource.PUBLICATION_SEARCH_SNIPPET,
+            'filled': True, 'bib': {'pub_type': 'article', 'bib_id': 'paper', 'title': 'Test Paper'},
+        }
+        publication.update(fields)
+        return publication
+
+    def test_export_prefers_an_explicit_metadata_doi_and_normalizes_it(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        publication = self._publication(doi='10.1234/secondary', pub_url='https://doi.org/10.1234/other',
+                                        eprint_url='https://files.example/paper.pdf')
+        original = ' DOI: https://dx.doi.org/10.1000.1/Primary%28S1%29 '
+        publication['bib']['DOI'] = original
+        with patch.object(Navigator(), '_get_page') as get_page:
+            exported = scholarly.bibtex(publication)
+
+        self.assertIn('doi = {10.1000.1/Primary(S1)}', exported)
+        self.assertIn('url = {https://files.example/paper.pdf}', exported)
+        self.assertNotIn('\n DOI = ', exported)
+        self.assertEqual(publication['bib']['DOI'], original)
+        get_page.assert_not_called()
+
+    def test_export_extracts_resolver_links_from_existing_urls(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for field, link in (
+            ('pub_url', 'https://doi.org/10.1234/Mixed%2FCase?tracking=1#section'),
+            ('eprint_url', 'http://dx.doi.org/10.1234/Mixed/Case'),
+            ('bib_url', '//doi.org/10.1234/Mixed/Case'),
+        ):
+            with self.subTest(field=field):
+                publication = self._publication()
+                if field == 'bib_url':
+                    publication['bib']['url'] = link
+                else:
+                    publication[field] = link
+                with patch.object(Navigator(), '_get_page') as get_page:
+                    exported = scholarly.bibtex(publication)
+                    self.assertEqual(scholarly.bibtex(publication), exported)
+
+                self.assertIn('doi = {10.1234/Mixed/Case}', exported)
+                self.assertNotIn('doi', publication['bib'])
+                get_page.assert_not_called()
+
+    def test_export_preserves_legacy_punctuation_in_an_explicit_doi(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        doi = '10.1002/(SICI)ABC<1>;2'
+        with patch.object(Navigator(), '_get_page') as get_page:
+            self.assertIn(f'doi = {{{doi}}}', scholarly.bibtex(self._publication(doi=f'doi: {doi}')))
+        get_page.assert_not_called()
+
+    def test_export_ignores_unrelated_links_and_invalid_doi_metadata(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for link in ('https://publisher.example/article?doi=10.1234/Example',
+                     'https://doi.org.example/10.1234/Example', 'https://doi.org/10.1234/'):
+            with self.subTest(link=link):
+                publication = self._publication(pub_url=link)
+                publication['bib']['doi'] = 'not a DOI'
+                with patch.object(Navigator(), '_get_page') as get_page:
+                    exported = scholarly.bibtex(publication)
+                self.assertEqual(exported, f'@article{{paper,\n title = {{Test Paper}},\n url = {{{link}}}\n}}\n')
+                get_page.assert_not_called()
+
+    def test_export_keeps_the_doi_present_in_an_author_profile(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        for value in ('10.1234/Author', '<a href="https://doi.org/10.1234/Author">View DOI</a>'):
+            with self.subTest(value=value):
+                publication = self._publication(source=PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                                                author_pub_id='author:paper', filled=False, bib={})
+                html = ('<div id="gsc_oci_title">Paper</div><div class="gs_scl">'
+                        '<div class="gsc_oci_field">DOI</div>'
+                        f'<div class="gsc_oci_value">{value}</div></div>')
+                with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+                    exported = scholarly.bibtex(publication)
+                self.assertIn('doi = {10.1234/Author}', exported)
+                self.assertEqual(publication['bib']['doi'], '10.1234/Author')
+                get_page.assert_called_once()
+
+
 class TestSearchResults(unittest.TestCase):
     def test_a_result_with_an_extra_class_is_returned_once_in_page_order(self):
         from scholarly import scholarly

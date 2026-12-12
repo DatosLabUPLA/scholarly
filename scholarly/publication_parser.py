@@ -1,6 +1,6 @@
 import re
 from typing import Iterator
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import arrow
 from ._bibtex import format_entry, parse_entry
 from .data_types import BibEntry, Mandate, Publication, PublicationSource
@@ -15,6 +15,8 @@ _BIBCITE = '/scholar?hl=en&q=info:{0}:scholar.google.com/\
 _CITEDBYLINK = '/scholar?hl=en&cites={0}'
 _RELATED_ID = re.compile(r'related:([A-Za-z0-9_-]+):scholar\.google\.com/?')
 _MANDATES_URL = '/citations?view_op=view_mandate&hl=en&citation_for_view={0}'
+_DOI_NAME = re.compile(r'10\.[0-9]+(?:\.[0-9]+)*/[^\s\x00-\x1f\x7f]+')
+_DOI_HOSTS = ('doi.org', 'dx.doi.org')
 
 _BIB_MAPPING = {
     'ENTRYTYPE': 'pub_type',
@@ -41,6 +43,29 @@ def _related_scholar_url(href):
             and url.path == '/scholar'):
         return url._replace(scheme='', netloc='', fragment='')
     return None
+
+
+def _doi_from_link(link):
+    if not isinstance(link, str):
+        return None
+    try:
+        url = urlsplit(link.strip())
+        if url.scheme in ('', 'http', 'https') and url.hostname in _DOI_HOSTS:
+            name = unquote(url.path[1:], errors='strict')
+            if _DOI_NAME.fullmatch(name):
+                return name
+    except ValueError:
+        return None
+    return None
+
+
+def _metadata_doi(value):
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if name[:4].lower() == 'doi:':
+        name = name[4:].strip()
+    return name if _DOI_NAME.fullmatch(name) else _doi_from_link(name)
 
 
 def remap_bib(parsed_bib: dict, mapping: dict, data_types:dict ={}) -> BibEntry:
@@ -326,6 +351,15 @@ class PublicationParser(object):
                     publication['bib']['pages'] = val.text
                 elif key == 'publisher':
                     publication['bib']['publisher'] = val.text
+                elif key == 'doi' and val is not None:
+                    doi = _metadata_doi(val.get_text(strip=True))
+                    if doi is None:
+                        for link in val.find_all('a', href=True):
+                            doi = _doi_from_link(link['href'])
+                            if doi:
+                                break
+                    if doi:
+                        publication['bib']['doi'] = doi
                 elif key == 'publication date':
 
                     patterns = ['YYYY/M',
@@ -431,16 +465,27 @@ class PublicationParser(object):
         """
         if not publication['filled']:
             publication = self.fill(publication)
-        converted_dict = publication['bib']
         if publication.get('source') == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
             converted_dict = self._author_profile_bibtex(publication)
+        else:
+            converted_dict = publication['bib'].copy()
+        doi = (
+            _metadata_doi(converted_dict.get('doi'))
+            or _metadata_doi(converted_dict.get('DOI'))
+            or _metadata_doi(publication.get('doi'))
+            or _doi_from_link(publication.get('pub_url'))
+            or _doi_from_link(converted_dict.get('url'))
+            or _doi_from_link(publication.get('eprint_url'))
+        )
         try:
             url = publication['eprint_url']
         except KeyError:
             url = publication.get('pub_url', '')
         converted_dict['url'] = url
         converted_dict = remap_bib(converted_dict, _BIB_REVERSE_MAPPING)
-        str_dict = {key: str(value) for key, value in converted_dict.items()}
+        str_dict = {key: str(value) for key, value in converted_dict.items() if key not in ('doi', 'DOI')}
+        if doi:
+            str_dict['doi'] = doi
         return format_entry(str_dict)
 
     def _author_profile_bibtex(self, publication):

@@ -111,9 +111,10 @@ An empty single-publication search returns `None`. Missing citations and related
 
 CSV exports preserve UTF-8 and row separators on Windows. Both exporters raise filesystem errors to the caller and return their data after a successful write.
 
+BibTeX export includes an explicit DOI from existing metadata or a DOI resolver link. The DOI lookup uses only the available publication data. [Upstream #499](https://github.com/scholarly-python-package/scholarly/issues/499)
+
 | Item | Acceptance criteria |
 | --- | --- |
-| DOI export ([#499](https://github.com/scholarly-python-package/scholarly/issues/499)) | Export an explicit DOI from available metadata. Preserve output for records without a DOI and verify that export makes no additional requests. |
 | Abstract and author metadata ([#539](https://github.com/scholarly-python-package/scholarly/issues/539), [#538](https://github.com/scholarly-python-package/scholarly/issues/538)) | Make abstract omission optional. Expose existing author IDs or links, and make full profile retrieval opt-in. |
 | Counts and cache ([#524](https://github.com/scholarly-python-package/scholarly/issues/524), [#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Distinguish the reported total from the number of records observed. Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |
 | Organization lookup ([#588](https://github.com/scholarly-python-package/scholarly/issues/588), [#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Verify that the source explicitly associates an organization ID with a name before exposing a lookup. Require affiliation metadata from the source before offering a publication filter by organization or country. |

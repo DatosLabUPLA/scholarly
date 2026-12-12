@@ -243,6 +243,8 @@ class _Scholarly:
         """Returns a bibtex entry for a publication that has either Scholar source
         or citation source
 
+        Include a DOI when the metadata or an available DOI resolver link supplies one.
+
         :param object: The Publication object for the bibtex exportation
         :type object: Publication
         """

@@ -20,7 +20,9 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install . 'bibtexparser>=2,<3'
-      - run: python -m unittest -v test_regressions.TestBibtexInstallation test_regressions.TestAuthorProfileBibtex
+      - run: >-
+          python -m unittest -v test_regressions.TestBibtexInstallation
+          test_regressions.TestAuthorProfileBibtex test_regressions.TestBibtexDoi
   lint:
     uses: ./.github/workflows/lint.yaml
   build:
