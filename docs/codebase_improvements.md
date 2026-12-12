@@ -105,9 +105,10 @@ The fork has integrated upstream `develop` and added offline regressions for pro
 
 BibTeX export from author profiles now fetches supplemental data only during export and uses profile metadata when the citation link is missing. Offline tests cover both BibTeX versions. [Upstream #557](https://github.com/scholarly-python-package/scholarly/pull/557)
 
+Browser cookie transfer now preserves domain, path, secure and expiry attributes. Offline tests cover both transfer directions, exclude unrelated domains, and verify that HTTPX proxy routing stays unchanged. [Upstream #581](https://github.com/scholarly-python-package/scholarly/pull/581)
+
 | Item | Acceptance criteria |
 | --- | --- |
-| Browser cookies ([#581](https://github.com/scholarly-python-package/scholarly/pull/581)) | Cookie transfer preserves domain, path, secure flag and expiry without changing HTTPX proxy routing. Test with local fixtures and no personal browser cookies. |
 | Empty search and unusable links | Cover zero results for single-publication search, zero citations, and absent related-article links before adding callers that expect empty result sets. |
 | CSV exports | Cover Windows line endings, Unicode and failed writes. A failed write is distinguishable from a saved file. |
 | DOI export ([#499](https://github.com/scholarly-python-package/scholarly/issues/499)) | Export an explicit DOI from available metadata. Preserve output for records without a DOI and verify that export makes no additional requests. |

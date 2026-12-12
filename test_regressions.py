@@ -1,6 +1,8 @@
 import unittest
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from time import time
 from typing import Generator, Optional, get_type_hints
 from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlsplit
@@ -388,6 +390,87 @@ class TestSeleniumDrivers(unittest.TestCase):
         kwargs = chrome.call_args.kwargs
         self.assertIsNone(kwargs['service'])
         self.assertNotIn('proxy', kwargs['options'].to_capabilities())
+
+
+class TestBrowserCookieTransfer(unittest.TestCase):
+    url = 'https://scholar.example/papers'
+
+    def setUp(self):
+        from scholarly import ProxyGenerator
+
+        self.proxy = ProxyGenerator()
+        self.session = self.proxy.get_session()
+        self.addCleanup(self.session.close)
+        self.driver = Mock(current_url=self.url)
+        self.driver.get_cookies.return_value = []
+        self.expires = int(time()) + 3600
+
+    def _transfer(self):
+        with patch.object(self.proxy, '_get_webdriver', return_value=self.driver), \
+                patch('scholarly._proxy_generator.WebDriverWait'):
+            return self.proxy._handle_captcha2(self.url)
+
+    def test_import_preserves_attributes_and_keeps_cookies_scoped(self):
+        browser_cookie = {
+            'name': 'persistent', 'value': 'example', 'domain': '.scholar.example',
+            'path': '/papers', 'secure': True, 'httpOnly': True, 'sameSite': 'Lax',
+            'expiry': self.expires, 'unknownAttribute': True,
+        }
+        original = browser_cookie.copy()
+        self.driver.get_cookies.return_value = [
+            browser_cookie,
+            {'name': 'session', 'value': 'local', 'path': '/'},
+            {'name': 'foreign', 'value': 'excluded', 'domain': 'other.example'},
+            {'name': 'suffix', 'value': 'excluded', 'domain': 'olar.example'},
+            {'name': 'expired', 'value': 'old', 'expiry': self.expires - 7200},
+        ]
+
+        self.assertIs(self._transfer(), self.session)
+
+        self.assertEqual(browser_cookie, original)
+        cookies = {cookie.name: cookie for cookie in self.session.cookies.jar}
+        self.assertEqual(set(cookies), {'persistent', 'session', 'expired'})
+        persistent = cookies['persistent']
+        self.assertEqual((persistent.domain, persistent.path), ('.scholar.example', '/papers'))
+        self.assertEqual(persistent.expires, self.expires)
+        self.assertTrue(persistent.secure)
+        self.assertTrue(persistent.has_nonstandard_attr('HttpOnly'))
+        self.assertEqual(persistent.get_nonstandard_attr('SameSite'), 'Lax')
+        self.assertTrue(cookies['session'].discard)
+        self.assertFalse(cookies['session'].domain_specified)
+        request_cookies = self.session.build_request('GET', self.url).headers['cookie']
+        self.assertIn('persistent=example', request_cookies)
+        self.assertNotIn('expired=', request_cookies)
+        for url in ('http://scholar.example/papers', 'https://scholar.example/elsewhere'):
+            with self.subTest(url=url):
+                self.assertNotIn('persistent=', self.session.build_request('GET', url).headers.get('cookie', ''))
+        self.assertNotIn('cookie', self.session.build_request('GET', 'https://other.example/papers').headers)
+
+    def test_cookies_from_httpx_keep_their_flags_in_webdriver(self):
+        import httpx
+
+        headers = {'Set-Cookie': 'existing=value; Path=/papers; Secure; HttpOnly; SameSite=Strict; '
+                                f'Expires={formatdate(self.expires, usegmt=True)}'}
+        self.session.cookies.extract_cookies(httpx.Response(200, headers=headers,
+                                                           request=httpx.Request('GET', self.url)))
+        self.session.cookies.set('foreign', 'excluded', domain='other.example')
+
+        self._transfer()
+
+        self.driver.add_cookie.assert_called_once_with({
+            'name': 'existing', 'value': 'value', 'path': '/papers', 'secure': True,
+            'httpOnly': True, 'sameSite': 'Strict', 'expiry': self.expires,
+        })
+
+    def test_cross_domain_navigation_does_not_import_browser_cookies(self):
+        def redirect(_url):
+            self.driver.current_url = 'https://other.example/papers'
+
+        self.driver.get.side_effect = redirect
+        self._transfer()
+
+        self.driver.get_cookies.assert_not_called()
+        self.assertFalse(self.session.cookies)
 
 
 class TestProxyTransport(unittest.TestCase):

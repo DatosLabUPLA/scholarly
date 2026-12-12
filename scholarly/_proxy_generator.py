@@ -1,4 +1,5 @@
 from typing import Callable
+from http.cookiejar import Cookie
 from fp.errors import FreeProxyException
 from fp.fp import FreeProxy
 import random
@@ -400,18 +401,62 @@ class ProxyGenerator(object):
 
         return self._webdriver
 
+    def _copy_cookies_to_browser(self, driver, destination):
+        current = urlparse(driver.current_url)
+        if not current.hostname or (current.scheme, current.hostname) != (destination.scheme, destination.hostname):
+            return
+
+        for cookie in self._session.cookies.jar:
+            if (cookie.domain.lstrip('.') != current.hostname or cookie.is_expired()
+                    or (cookie.secure and current.scheme != 'https')):
+                continue
+            attributes = {
+                'name': cookie.name, 'value': cookie.value, 'path': cookie.path,
+                'secure': cookie.secure, 'httpOnly': cookie.has_nonstandard_attr('HttpOnly'),
+            }
+            if cookie.domain_specified:
+                attributes['domain'] = cookie.domain
+            if cookie.expires is not None:
+                attributes['expiry'] = cookie.expires
+            same_site = cookie.get_nonstandard_attr('SameSite')
+            if isinstance(same_site, str):
+                same_site = same_site.capitalize()
+                if same_site in ('Strict', 'Lax', 'None'):
+                    attributes['sameSite'] = same_site
+            driver.add_cookie(attributes)
+
+    def _copy_cookies_from_browser(self, driver, destination):
+        current = urlparse(driver.current_url)
+        host = destination.hostname
+        if not host or (current.scheme, current.hostname) != (destination.scheme, host):
+            return
+
+        for attributes in driver.get_cookies():
+            domain = (attributes.get('domain') or host).lower()
+            initial_dot = domain.startswith('.')
+            domain_host = domain[1:] if initial_dot else domain
+            if domain_host != host and ('.' not in domain_host or not host.endswith(f'.{domain_host}')):
+                continue
+            expires = attributes.get('expiry')
+            rest = {}
+            if attributes.get('httpOnly'):
+                rest['HttpOnly'] = None
+            if attributes.get('sameSite') is not None:
+                rest['SameSite'] = attributes['sameSite']
+            self._session.cookies.jar.set_cookie(Cookie(
+                version=0, name=attributes['name'], value=attributes['value'],
+                port=None, port_specified=False, domain=domain,
+                domain_specified=initial_dot or domain_host != host, domain_initial_dot=initial_dot,
+                path=attributes.get('path', '/'), path_specified='path' in attributes,
+                secure=attributes.get('secure', False), expires=expires, discard=expires is None,
+                comment=None, comment_url=None, rest=rest,
+            ))
+
     def _handle_captcha2(self, url):
-        cur_host = urlparse(self._get_webdriver().current_url).hostname
-        for cookie in self._session.cookies:
-            # Only set cookies matching the current domain, cf. https://github.com/w3c/webdriver/issues/1238
-            if cur_host is cookie.domain.lstrip('.'):
-                self._get_webdriver().add_cookie({
-                    'name': cookie.name,
-                    'value': cookie.value,
-                    'path': cookie.path,
-                    'domain':cookie.domain,
-                })
-        self._get_webdriver().get(url)
+        destination = urlparse(url)
+        driver = self._get_webdriver()
+        self._copy_cookies_to_browser(driver, destination)
+        driver.get(url)
 
         log_interval = 10
         cur = 0
@@ -442,12 +487,7 @@ class ProxyGenerator(object):
             raise TimeoutException(f"Could not solve captcha in time (within {timeout} s).")
         self.logger.info(f"Solved captcha in less than {cur} seconds.")
 
-        for cookie in self._get_webdriver().get_cookies():
-            cookie.pop("httpOnly", None)
-            cookie.pop("expiry", None)
-            cookie.pop("sameSite", None)
-            self._session.cookies.set(**cookie)
-
+        self._copy_cookies_from_browser(self._get_webdriver(), destination)
         return self._session
 
     @staticmethod
