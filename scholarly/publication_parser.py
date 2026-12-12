@@ -1,4 +1,5 @@
 import re
+from urllib.parse import parse_qs, urlsplit
 import arrow
 from ._bibtex import format_entry, parse_entry
 from .data_types import BibEntry, Mandate, Publication, PublicationSource
@@ -11,6 +12,7 @@ _CITATIONPUBRE = r'citation_for_view=([\w-]*:[\w-]*)'
 _BIBCITE = '/scholar?hl=en&q=info:{0}:scholar.google.com/\
 &output=cite&scirp={1}&hl=en'
 _CITEDBYLINK = '/scholar?hl=en&cites={0}'
+_RELATED_ID = re.compile(r'related:([A-Za-z0-9_-]+):scholar\.google\.com/?')
 _MANDATES_URL = '/citations?view_op=view_mandate&hl=en&citation_for_view={0}'
 
 _BIB_MAPPING = {
@@ -27,6 +29,18 @@ _BIB_REVERSE_MAPPING = {
     'pub_type': 'ENTRYTYPE',
     'bib_id': 'ID',
 }
+
+
+def _related_scholar_url(href):
+    try:
+        url = urlsplit(href)
+    except ValueError:
+        return None
+    if (url.scheme in ('', 'http', 'https') and url.netloc.lower() in ('', 'scholar.google.com')
+            and url.path == '/scholar'):
+        return url._replace(scheme='', netloc='', fragment='')
+    return None
+
 
 def remap_bib(parsed_bib: dict, mapping: dict, data_types:dict ={}) -> BibEntry:
     for key, value in mapping.items():
@@ -354,10 +368,12 @@ class PublicationParser(object):
                         _SCHOLARPUBRE, val.a['href'])[0].split(',')
                     publication['citedby_url'] = _CITEDBYLINK.format(','.join(publication['cites_id']))
                 elif key == 'scholar articles':
-                    for entry in val.find_all('a'):
-                        if entry.text.lower() == 'related articles':
-                            publication['url_related_articles'] = entry.get('href')[26:]
-                            break
+                    for entry in val.find_all('a', href=True):
+                        if entry.get_text(strip=True).lower() == 'related articles':
+                            related = _related_scholar_url(entry['href'])
+                            if related is not None:
+                                publication['url_related_articles'] = related.geturl()
+                                break
             # number of citation per year
             years = [int(y.text) for y in soup.find_all(class_='gsc_oci_g_t')]
             cites = [int(c.text) for c in soup.find_all(class_='gsc_oci_g_al')]
@@ -378,9 +394,9 @@ class PublicationParser(object):
 
             publication['filled'] = True
         elif publication['source'] == PublicationSource.PUBLICATION_SEARCH_SNIPPET:
-            bibtex_url = self._get_bibtex(publication['url_scholarbib'])
-            bibtex = self.nav._get_page(bibtex_url)
-            parsed_bib = remap_bib(parse_entry(bibtex), _BIB_MAPPING, _BIB_DATATYPES)
+            parsed_bib = self._read_bibtex(publication['url_scholarbib'])
+            if not parsed_bib:
+                raise ValueError('The citation menu contains no BibTeX link.')
             publication['bib'].update(parsed_bib)
             publication['filled'] = True
         return publication
@@ -412,6 +428,8 @@ class PublicationParser(object):
         if not publication['filled']:
             publication = self.fill(publication)
         converted_dict = publication['bib']
+        if publication.get('source') == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
+            converted_dict = self._author_profile_bibtex(publication)
         try:
             url = publication['eprint_url']
         except KeyError:
@@ -421,15 +439,36 @@ class PublicationParser(object):
         str_dict = {key: str(value) for key, value in converted_dict.items()}
         return format_entry(str_dict)
 
+    def _author_profile_bibtex(self, publication):
+        bib = publication['bib'].copy()
+        if not (bib.get('bib_id') and bib.get('pub_type')):
+            related = _related_scholar_url(publication.get('url_related_articles', ''))
+            if related is not None:
+                query = parse_qs(related.query).get('q', [''])[0]
+                match = _RELATED_ID.fullmatch(query)
+                if match:
+                    bib.update(self._read_bibtex(_BIBCITE.format(match[1], 0)))
+
+        bib['pub_type'] = bib.get('pub_type') or 'misc'
+        bib['bib_id'] = bib.get('bib_id') or publication['author_pub_id']
+        return bib
+
+    def _read_bibtex(self, citation_url):
+        download_url = self._get_bibtex(citation_url)
+        if not download_url:
+            return {}
+        bibtex = self.nav._get_page(download_url)
+        return remap_bib(parse_entry(bibtex), _BIB_MAPPING, _BIB_DATATYPES)
+
     def _get_bibtex(self, bib_url) -> str:
         """Retrieves the bibtex url"""
 
         soup = self.nav._get_soup(bib_url)
-        styles = soup.find_all('a', class_='gs_citi')
+        styles = soup.find_all('a', class_='gs_citi', href=True)
 
         for link in styles:
-            if link.string.lower() == "bibtex":
-                return link.get('href')
+            if link.get_text(strip=True).lower() == 'bibtex':
+                return link['href']
         return ''
 
     def _fill_public_access_mandates(self, publication: Publication) -> None:

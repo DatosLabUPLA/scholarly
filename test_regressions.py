@@ -3,6 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import Generator, Optional, get_type_hints
 from unittest.mock import Mock, call, patch
+from urllib.parse import parse_qs, urlsplit
 
 
 class TestSearchTyping(unittest.TestCase):
@@ -59,12 +60,14 @@ class TestBibtexInstallation(unittest.TestCase):
             'url_scholarbib': '/scholar?output=cite',
         }
         citation = BeautifulSoup(
-            '<a href="https://example.org/citation.bib">BibTeX</a>', 'html.parser'
+            '<a class="gs_citi" href="https://example.org/citation.bib">BibTeX</a>', 'html.parser'
         )
         navigator = Navigator()
         with patch.object(navigator, '_get_soup', return_value=citation), \
-                patch.object(navigator, '_get_page', return_value=bibtex):
-            return scholarly.bibtex(publication)
+                patch.object(navigator, '_get_page', return_value=bibtex) as get_page:
+            result = scholarly.bibtex(publication)
+        get_page.assert_called_once_with('https://example.org/citation.bib')
+        return result
 
     def test_public_bibtex_round_trip(self):
         result = self._export_bibtex('@article{example, title={Sample Article}, year={2026}}')
@@ -98,6 +101,87 @@ class TestBibtexInstallation(unittest.TestCase):
         result = self._export_bibtex('@article{example, title={First\n  Line}, TITLE={Ignored}}')
         self.assertIn('title = {First\nLine}', result)
         self.assertNotIn('Ignored', result)
+
+
+class TestAuthorProfileBibtex(unittest.TestCase):
+    def setUp(self):
+        from scholarly.data_types import PublicationSource
+
+        self.publication = {
+            'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+            'author_pub_id': 'author:entry', 'bib': {}, 'filled': False,
+        }
+
+    def _profile(self, related_link=''):
+        from bs4 import BeautifulSoup
+
+        return BeautifulSoup(f'''
+            <div id="gsc_oci_title">Profile Title</div>
+            <div class="gs_scl"><div class="gsc_oci_field">Authors</div>
+            <div class="gsc_oci_value">Ana Pérez, João Lima</div></div>
+            <div class="gs_scl"><div class="gsc_oci_field">Scholar articles</div>
+            <div class="gsc_oci_value">{related_link}</div></div>
+        ''', 'html.parser')
+
+    def test_fetches_bibtex_only_when_exporting_and_preserves_profile_metadata(self):
+        from bs4 import BeautifulSoup
+
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        profile = self._profile('<a href="/scholar?q=related%3Aitem_1%3Ascholar.google.com%2F">Related articles</a>')
+        menu = BeautifulSoup('<a class="gs_citi" href="https://example.org/citation.bib">'
+                             '<span>BibTeX</span></a>', 'html.parser')
+        with patch.object(Navigator(), '_get_soup', side_effect=[profile, menu]) as get_soup, \
+                patch.object(Navigator(), '_get_page', return_value='@article{paper, year={2026}}') as get_page:
+            self.assertIs(scholarly.fill(self.publication), self.publication)
+            get_soup.assert_called_once()
+            get_page.assert_not_called()
+            result = scholarly.bibtex(self.publication)
+
+        self.assertEqual(get_soup.call_count, 2)
+        query = parse_qs(urlsplit(get_soup.call_args.args[0]).query)
+        self.assertEqual(query['q'], ['info:item_1:scholar.google.com/'])
+        self.assertEqual(query['output'], ['cite'])
+        get_page.assert_called_once_with('https://example.org/citation.bib')
+        self.assertIn('@article{paper,', result)
+        self.assertIn('author = {Ana Pérez and João Lima}', result)
+        self.assertIn('pub_year = {2026}', result)
+        self.assertNotIn('pub_year', self.publication['bib'])
+
+    def test_missing_or_invalid_related_links_use_the_profile_only(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for link in ('', '<a>Related articles</a>',
+                     '<a href="/scholar?q=related:">Related articles</a>',
+                     '<a href="https://example.org/scholar?q=related:x:scholar.google.com/">Related articles</a>'):
+            with self.subTest(link=link):
+                publication = dict(self.publication, bib={})
+                with patch.object(Navigator(), '_get_soup', return_value=self._profile(link)) as get_soup, \
+                        patch.object(Navigator(), '_get_page') as get_page:
+                    result = scholarly.bibtex(publication)
+                get_soup.assert_called_once()
+                get_page.assert_not_called()
+                self.assertIn('@misc{author:entry,', result)
+                self.assertIn('title = {Profile Title}', result)
+
+    def test_missing_bibtex_link_in_citation_menu_uses_the_profile_only(self):
+        from bs4 import BeautifulSoup
+
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        profile = self._profile('<a href="https://scholar.google.com/scholar?q=related:x:scholar.google.com/">'
+                                'Related articles</a>')
+        menu = BeautifulSoup('<div>No citation download link</div>', 'html.parser')
+        with patch.object(Navigator(), '_get_soup', side_effect=[profile, menu]) as get_soup, \
+                patch.object(Navigator(), '_get_page') as get_page:
+            result = scholarly.bibtex(self.publication)
+
+        self.assertEqual(get_soup.call_count, 2)
+        get_page.assert_not_called()
+        self.assertIn('@misc{author:entry,', result)
 
 
 class TestSearchResults(unittest.TestCase):
