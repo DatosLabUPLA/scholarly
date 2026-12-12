@@ -4,8 +4,7 @@
 name: Python package (with methods that need proxy)
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -33,6 +32,7 @@ jobs:
         id: unittests
         continue-on-error: true
         env:
+          SCHOLARLY_RUN_LIVE_TESTS: '1'
           CONNECTION_METHOD: ${{ secrets.CONNECTION_METHOD }}
           PASSWORD: ${{ secrets.PASSWORD }}
           PORT: ${{ secrets.PORT }}

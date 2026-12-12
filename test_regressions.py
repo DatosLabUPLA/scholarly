@@ -1,4 +1,5 @@
 import csv
+import runpy
 import unittest
 from email.utils import formatdate
 from html import escape
@@ -10,6 +11,41 @@ from time import time
 from typing import Generator, Optional, get_type_hints
 from unittest.mock import Mock, call, patch
 from urllib.parse import parse_qs, urlsplit
+
+
+class TestLiveSuiteOptIn(unittest.TestCase):
+    def test_live_suites_cannot_contact_the_network_by_default(self):
+        from scholarly import ProxyGenerator
+        from scholarly._navigator import Navigator
+
+        with patch.dict('os.environ', {'SCHOLARLY_RUN_LIVE_TESTS': ''}), \
+                patch.object(ProxyGenerator, 'FreeProxies') as free_proxies, \
+                patch.object(Navigator, '_get_page', return_value='<html></html>') as fetch:
+            module = runpy.run_path(str(Path(__file__).with_name('test_module.py')))
+            test = module['TestScholarly']('test_search_author_empty_author')
+            suite = unittest.TestSuite([test, module['TestFreeProxy']('test_freeproxy')])
+            result = suite.run(unittest.TestResult())
+        self.assertEqual(len(result.skipped), 2)
+        free_proxies.assert_not_called()
+        fetch.assert_not_called()
+
+    def test_live_suites_are_enabled_by_explicit_opt_in(self):
+        with patch.dict('os.environ', {'SCHOLARLY_RUN_LIVE_TESTS': '1'}):
+            module = runpy.run_path(str(Path(__file__).with_name('test_module.py')))
+        self.assertFalse(getattr(module['TestScholarly'], '__unittest_skip__', False))
+        self.assertFalse(getattr(module['TestScholarlyWithProxy'], '__unittest_skip__', False))
+
+
+class TestCitationYearBins(unittest.TestCase):
+    def test_citations_are_binned_without_network(self):
+        from scholarly import scholarly
+
+        counts = {2022: 490, 2021: 340, 2020: 327, 2019: 298, 2018: 115, 2017: 49,
+                  2016: 20, 2015: 8, 2014: 3, 2013: 1, 2012: 1}
+        years = scholarly._bin_citations_by_year(counts, 2022)
+        self.assertEqual(years, [(2022, 2021), (2020, 2012)])
+        for high, low in years:
+            self.assertLessEqual(sum(counts[year] for year in range(low, high + 1)), 1000)
 
 
 class TestSearchTyping(unittest.TestCase):

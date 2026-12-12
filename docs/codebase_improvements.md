@@ -11,23 +11,12 @@ the live integrations remain dependent on upstream behavior.
 
 ---
 
-## 2) Split online integration tests from deterministic unit tests (high impact, medium effort)
+## 2) Offline and live tests
 
-### Current state
-- `test_module.py` performs many live requests against Google Scholar and free-proxy providers.
-- The default setup path calls `FreeProxies()` and can fail in CI/restricted networks with proxy errors.
-
-### Why improve
-- Network and anti-bot behavior make these tests flaky and environment-dependent.
-- Contributors cannot reliably run tests offline.
-
-### Recommended actions
-1. Introduce explicit test markers/categories:
-   - `unit` (pure parsing/logic, deterministic)
-   - `integration` (live network)
-2. Move parsing assertions to fixture-based tests with stored HTML snippets.
-3. Gate live tests behind an opt-in env var (for example `SCHOLARLY_RUN_LIVE_TESTS=1`) and skip by default.
-4. Add CI matrix stages for quick deterministic checks vs scheduled/optional live checks.
+The default discovery run executes deterministic regressions and skips the live
+suites. Set `SCHOLARLY_RUN_LIVE_TESTS=1` to run network integration tests. CI runs
+offline checks on the OS matrix, schedules live Scholar checks separately, and
+offers a manually triggered workflow for configured proxies.
 
 ---
 

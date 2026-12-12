@@ -6,6 +6,7 @@ name: Python package
 on:
   schedule:
     - cron: "0 0 1,10,20 * *"
+  workflow_dispatch:
   push:
     branches: [main, develop]
   pull_request:
@@ -20,16 +21,13 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install . 'bibtexparser>=2,<3'
-      - run: >-
-          python -m unittest -v test_regressions.TestBibtexInstallation
-          test_regressions.TestAuthorProfileBibtex test_regressions.TestBibtexDoi
-          test_regressions.TestPublicationAbstract
+      - run: python -m unittest -v test_regressions
   lint:
     uses: ./.github/workflows/lint.yaml
   build:
     runs-on: ${{ matrix.os }}
     needs: [lint]
-    timeout-minutes: 180
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -48,31 +46,18 @@ jobs:
           pip3 install -r requirements.txt
           pip3 install -r requirements-dev.txt
       - name: Run offline regression tests
-        run: python -m unittest -v test_regressions
-      #- name: Typilus, Suggest Python Type Annotations
-      #  uses: typilus/typilus-action@v0.9
-      - name: Run unittests
-        id: unittests
-        continue-on-error: true
-        run: |
-          coverage run -m unittest -v test_module.TestScholarly
-      - name: Generate coverage report (macOS only)
-        if:
-          "matrix.os == 'macos-latest'"
-        run: |
-          curl --data-binary @.github/.codecov.yml https://codecov.io/validate | head -n 1
-          coverage xml
-      - name: Upload code coverage (macOS only)
-        if:
-          "matrix.os == 'macos-latest'"
-        uses: codecov/codecov-action@v2
+        run: python -m unittest discover -v
+
+  live:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SCHOLARLY_RUN_LIVE_TESTS: '1'
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-python@v3
         with:
-          directory: ./
-          fail_ci_if_error: false
-          files: ./coverage.xml
-          flags: unittests
-          name: codecov-umbrella
-          verbose: true
-      - name: Check if unittests failed
-        if: "steps.unittests.outcome == 'failure'"
-        run: exit 1
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m unittest -v test_module.TestScholarly
