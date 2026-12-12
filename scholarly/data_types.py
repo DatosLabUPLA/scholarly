@@ -1,7 +1,7 @@
 import sys
 
 from enum import Enum
-from typing import List, Dict, Union
+from typing import List, Dict, Optional, Union
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -231,6 +231,19 @@ class Publication(TypedDict, total=False):
     filled: bool
     source: PublicationSource
     container_type: str
+
+class CaseLawResult(TypedDict):
+    """Metadata for a CourtListener case, which can group several opinions."""
+
+    cluster_id: int
+    case_name: str
+    court: Optional[str]
+    court_id: Optional[str]
+    date_filed: Optional[str]
+    docket_number: Optional[str]
+    citations: List[str]
+    url: Optional[str]
+
 
 class Author(TypedDict, total=False):
     """

@@ -302,6 +302,95 @@ class TestSerpApiSearch(unittest.TestCase):
             self.assertEqual(api.call_args.kwargs['params']['as_sdt'], 7)
 
 
+class TestCaseLawSearch(unittest.TestCase):
+    ENDPOINT = 'https://www.courtlistener.com/api/rest/v4/search/'
+
+    @staticmethod
+    def _response(payload, status=200):
+        return Mock(status_code=status, json=Mock(return_value=payload))
+
+    def test_search_maps_case_metadata_and_loads_pages_as_consumed(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        first = self._response({'count': 2, 'next': self.ENDPOINT + '?cursor=abc%2B%3D&q=override&type=r',
+                                'results': [{'cluster_id': 100, 'caseName': 'Example v. Sample',
+                                             'court': 'Supreme Court of the United States', 'court_id': 'scotus',
+                                             'dateFiled': '2024-05-01', 'docketNumber': '23-101',
+                                             'citation': ['123 U.S. 456', '12 S. Ct. 34'],
+                                             'absolute_url': '/opinion/100/example-v-sample/',
+                                             'opinions': [{'id': 99, 'snippet': 'Excerpt'}]}]})
+        second = self._response({'count': 2, 'next': None, 'results': [
+            {'cluster_id': 101, 'caseName': 'Second v. Sample', 'citation': None, 'dateFiled': None},
+        ]})
+        with patch.dict('os.environ', {'COURTLISTENER_API_TOKEN': 'fixture-token'}), \
+                patch('requests.get', side_effect=[first, second]) as api, \
+                patch.object(Navigator(), '_get_page') as scholar_fetch:
+            query = 'court_id:scotus AND "free speech"'
+            results = scholarly.search_case_law(query)
+            api.assert_not_called()
+            self.assertEqual(next(results), {
+                'cluster_id': 100, 'case_name': 'Example v. Sample', 'court': 'Supreme Court of the United States',
+                'court_id': 'scotus', 'date_filed': '2024-05-01', 'docket_number': '23-101',
+                'citations': ['123 U.S. 456', '12 S. Ct. 34'],
+                'url': 'https://www.courtlistener.com/opinion/100/example-v-sample/',
+            })
+            self.assertEqual(api.call_count, 1)
+            self.assertEqual(next(results), {
+                'cluster_id': 101, 'case_name': 'Second v. Sample', 'court': None, 'court_id': None,
+                'date_filed': None, 'docket_number': None, 'citations': [], 'url': None,
+            })
+            self.assertEqual(list(results), [])
+        scholar_fetch.assert_not_called()
+        params = {'q': query, 'type': 'o'}
+        options = {'headers': {'Authorization': 'Token fixture-token'}, 'timeout': 30, 'allow_redirects': False}
+        self.assertEqual(api.call_args_list, [call(self.ENDPOINT, params=params, **options),
+                                             call(self.ENDPOINT, params=dict(params, cursor='abc+='), **options)])
+
+    def test_missing_token_and_empty_queries_fail_before_request(self):
+        from scholarly import scholarly
+
+        with patch.dict('os.environ', {'COURTLISTENER_API_TOKEN': ' '}), patch('requests.get') as api:
+            with self.assertRaisesRegex(ValueError, 'COURTLISTENER_API_TOKEN'):
+                scholarly.search_case_law('free speech')
+            with self.assertRaisesRegex(ValueError, 'query'):
+                scholarly.search_case_law('  ')
+        api.assert_not_called()
+
+    def test_empty_results_and_failed_requests_are_distinct(self):
+        from requests import RequestException
+        from scholarly import scholarly
+
+        failures = [self._response({'detail': 'fixture-token'}, 401), self._response({}, 429),
+                    self._response({}, 302), self._response({'results': [{}]}), self._response({}),
+                    Mock(status_code=200, json=Mock(side_effect=ValueError('fixture-token'))),
+                    RequestException('Authorization: Token fixture-token')]
+        with patch.dict('os.environ', {'COURTLISTENER_API_TOKEN': 'fixture-token'}):
+            with patch('requests.get', return_value=self._response({'results': [], 'next': None})):
+                self.assertEqual(list(scholarly.search_case_law('no match')), [])
+            for failure in failures:
+                with self.subTest(failure=failure), patch('requests.get', side_effect=[failure]) as api:
+                    with self.assertRaisesRegex(RuntimeError, 'CourtListener') as error:
+                        list(scholarly.search_case_law('example'))
+                    self.assertNotIn('fixture-token', str(error.exception))
+                    api.assert_called_once()
+
+    def test_pagination_rejects_external_destinations_and_repeated_cursors(self):
+        from scholarly import scholarly
+
+        base = {'results': [{'cluster_id': 100, 'caseName': 'Example',
+                             'absolute_url': '//example.org/opinion/100/example/'}]}
+        for link, requests_made in (('https://example.org/api/rest/v4/search/?cursor=a', 1),
+                                    (self.ENDPOINT + '?cursor=a', 2)):
+            with self.subTest(link=link), patch.dict('os.environ', {'COURTLISTENER_API_TOKEN': 'fixture-token'}), \
+                    patch('requests.get', return_value=self._response(dict(base, next=link))) as api:
+                results = scholarly.search_case_law('example')
+                self.assertIsNone(next(results)['url'])
+                with self.assertRaisesRegex(RuntimeError, 'CourtListener pagination'):
+                    list(results)
+                self.assertEqual(api.call_count, requests_made)
+
+
 class TestBibtexInstallation(unittest.TestCase):
     def _export_bibtex(self, bibtex):
         from bs4 import BeautifulSoup

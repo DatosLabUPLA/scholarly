@@ -125,9 +125,10 @@ Enable the process-local search cache with `scholarly.set_cache(ttl=300, max_ent
 
 `scholarly.search_pubs(..., provider='serpapi')` opts into the SerpAPI Google Scholar JSON endpoint with `SERPAPI_API_KEY`. Search fields, pagination, empty results and API errors are covered with offline responses. The provider applies only to publication searches. [Upstream #425](https://github.com/scholarly-python-package/scholarly/issues/425)
 
+`scholarly.search_case_law()` searches U.S. opinion clusters using the [CourtListener REST API](https://wiki.free.law/c/courtlistener/help/api/rest/v4/search) with `COURTLISTENER_API_TOKEN`. The live unauthenticated request returned HTTP 401. Offline cases cover the documented metadata, pagination and HTTP failures. The search returns a link to each available decision. [Upstream #505](https://github.com/scholarly-python-package/scholarly/issues/505)
+
 | Item | Acceptance criteria |
 | --- | --- |
 | Publication affiliation filters ([#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Require affiliation metadata tied to each publication before offering a filter by organization or country. Scholar profile affiliations describe the author profile and may differ from the affiliation on a particular publication. |
-| Legal opinions ([#505](https://github.com/scholarly-python-package/scholarly/issues/505)) | Identify a source that permits programmatic access before designing a legal-opinions parser. |
 | MCP ([#593](https://github.com/scholarly-python-package/scholarly/pull/593)) | Defer until empty-result handling is stable. Start with an optional local `stdio` server, enforce finite limits and test startup and tools with a simulated backend. |
 | Documentation ([#199](https://github.com/scholarly-python-package/scholarly/issues/199), [#406](https://github.com/scholarly-python-package/scholarly/issues/406)) | Document supported search filters and operators against verified query URLs. Keep examples reproducible with small sets of saved results. |

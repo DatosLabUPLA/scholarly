@@ -234,6 +234,28 @@ these records. Following cited-by and related-article links still uses the
 direct Scholar methods. See the `Google Scholar API documentation
 <https://serpapi.com/google-scholar-api>`_ for the provider's response fields.
 
+``search_case_law``
+^^^^^^^^^^^^^^^^^^^
+
+Search U.S. case law through CourtListener. Set ``COURTLISTENER_API_TOKEN``
+using the token from your CourtListener account.
+
+.. code:: python
+
+    >>> cases = scholarly.search_case_law('court_id:scotus AND "free speech"')
+    >>> case = next(cases, None)
+
+The iterator requests pages as you consume them. Each result contains the case
+name, CourtListener cluster ID, court, date filed, docket number, citations and
+link when available. A cluster can contain multiple opinions. Follow the link to
+read the decision. This method returns case metadata and does not download
+opinion text.
+
+See the `CourtListener search API <https://wiki.free.law/c/courtlistener/help/api/rest/v4/search>`_
+and `Free Law Project usage terms <https://free.law/membership/allowed-api-usage/>`_.
+Request limits and terms depend on your account. HTTP failures such as an
+invalid token or throttling raise ``RuntimeError`` while consuming results.
+
 ``fill``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Fill the Author and Publications container objects with additional information.

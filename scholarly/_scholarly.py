@@ -8,13 +8,14 @@ import pprint
 import datetime
 import re
 from typing import Dict, Generator, Iterator, List, Optional, Union
+from ._courtlistener import _search_case_law
 from ._navigator import Navigator
 from ._proxy_generator import ProxyGenerator
 from ._serpapi import _SearchSerpApiIterator
 from dotenv import find_dotenv, load_dotenv
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser, _SearchScholarIterator
-from .data_types import Author, AuthorSource, CitesPerYear, Journal, Publication, PublicationSource
+from .data_types import Author, AuthorSource, CaseLawResult, CitesPerYear, Journal, Publication, PublicationSource
 
 _AUTHSEARCH = '/citations?hl=en&view_op=search_authors&mauthors={0}'
 _KEYWORDSEARCH = '/citations?hl=en&view_op=search_authors&mauthors=label:{0}'
@@ -201,6 +202,20 @@ class _Scholarly:
                                   citations=citations, year_low=year_low, year_high=year_high,
                                   sort_by=sort_by, include_last_year=include_last_year, start_index=start_index)
         return self.__nav.search_publications(url)
+
+    def search_case_law(self, query: str) -> Iterator[CaseLawResult]:
+        """Search U.S. case law using a CourtListener search query.
+
+        Set ``COURTLISTENER_API_TOKEN`` before calling this method. Each result
+        describes a case that may group several opinions. HTTP and response
+        errors are raised when consuming the iterator.
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError('query must be a non-empty string.')
+        token = os.environ.get('COURTLISTENER_API_TOKEN', '').strip()
+        if not token:
+            raise ValueError('Set COURTLISTENER_API_TOKEN to search CourtListener.')
+        return _search_case_law(query.strip(), token)
 
     def search_citedby(self, publication_id: Union[int, str], **kwargs):
         """Searches by Google Scholar publication id and returns a generator of Publication objects.
