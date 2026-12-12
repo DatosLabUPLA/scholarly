@@ -109,9 +109,10 @@ Browser cookie transfer now preserves domain, path, secure and expiry attributes
 
 An empty single-publication search returns `None`. Missing citations and related-article links return empty iterators without requesting unavailable pages.
 
+CSV exports preserve UTF-8 and row separators on Windows. Both exporters raise filesystem errors to the caller and return their data after a successful write.
+
 | Item | Acceptance criteria |
 | --- | --- |
-| CSV exports | Cover Windows line endings, Unicode and failed writes. A failed write is distinguishable from a saved file. |
 | DOI export ([#499](https://github.com/scholarly-python-package/scholarly/issues/499)) | Export an explicit DOI from available metadata. Preserve output for records without a DOI and verify that export makes no additional requests. |
 | Abstract and author metadata ([#539](https://github.com/scholarly-python-package/scholarly/issues/539), [#538](https://github.com/scholarly-python-package/scholarly/issues/538)) | Make abstract omission optional. Expose existing author IDs or links, and make full profile retrieval opt-in. |
 | Counts and cache ([#524](https://github.com/scholarly-python-package/scholarly/issues/524), [#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Distinguish the reported total from the number of records observed. Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |

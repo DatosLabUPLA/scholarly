@@ -541,6 +541,9 @@ class _Scholarly:
                               include_links: bool =True):
         """
         Download the CSV file of the current mandates.
+
+        :returns: the exported text after the file has been written
+        :raises OSError: the file could not be written
         """
         if (not overwrite) and os.path.exists(filename):
             raise ValueError(f"{filename} already exists. Either provide a "
@@ -563,13 +566,9 @@ class _Scholarly:
                     text = text.replace(f'"{name}",', f'"{name}",{policy},{cached},')
                 else:
                     text = text.replace(f"{name},", f"{name},{policy},{cached},")
-        try:
-            with open(filename, 'w', encoding='utf-8', newline='') as f:
-                f.write(text)
-        except IOError:
-            self.logger.error("Error writing mandates as %s", filename)
-        finally:
-            return text
+        with open(filename, 'w', encoding='utf-8', newline='') as f:
+            f.write(text)
+        return text
 
     # TODO: Make it a public method in v1.6
     def _construct_url(self, baseurl: str, patents: bool = True,
@@ -670,17 +669,16 @@ class _Scholarly:
     def save_journals_csv(self, filename, category="English", subcategory=None, include_comments=False):
         """
         Save a list of journals to a file in CSV format.
+
+        :returns: the journal records after the file has been written
+        :raises OSError: the file could not be written
         """
         journals = self.get_journals(category, subcategory, include_comments)
-        try:
-            with open(filename, 'w', encoding='utf-8', newline='') as f:
-                csv_writer = csv.writer(f)
-                header = ['Publication', 'h5-index', 'h5-median'] + ['Comment']*include_comments
-                csv_writer.writerow(header)
-                for rank, journal in journals.items():
-                    row = [journal['name'], journal['h5_index'], journal['h5_median']] + [journal.get('comment', '')]*include_comments
-                    csv_writer.writerow(row)
-        except IOError:
-            self.logger.error("Error writing journals as %s", filename)
-        finally:
-            return journals
+        with open(filename, 'w', encoding='utf-8', newline='') as f:
+            csv_writer = csv.writer(f)
+            header = ['Publication', 'h5-index', 'h5-median'] + ['Comment']*include_comments
+            csv_writer.writerow(header)
+            for journal in journals.values():
+                row = [journal['name'], journal['h5_index'], journal['h5_median']] + [journal.get('comment', '')]*include_comments
+                csv_writer.writerow(row)
+        return journals

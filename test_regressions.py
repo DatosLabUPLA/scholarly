@@ -347,6 +347,43 @@ class TestCsvExports(unittest.TestCase):
                     'Publication': 'Revista 東京', 'h5-index': '12', 'h5-median': '15', 'Comment': 'Área, sección\nLínea 2',
                 }])
 
+    def test_exports_report_missing_directories_and_locked_files(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        exports = ((scholarly.download_mandates_csv, {'include_links': False, 'overwrite': True}),
+                   (scholarly.save_journals_csv, {}))
+        with TemporaryDirectory() as directory, \
+                patch.object(Navigator(), '_get_page', return_value='Funder,Overall\r\nA,95%\r\n'), \
+                patch.object(scholarly, 'get_journals', return_value={}):
+            for export, options in exports:
+                with self.subTest(export=export.__name__):
+                    missing = Path(directory) / 'missing' / 'export.csv'
+                    with self.assertRaises(FileNotFoundError):
+                        export(missing, **options)
+                    self.assertFalse(missing.exists())
+
+                    locked = Path(directory) / 'locked.csv'
+                    locked.write_bytes(b'existing export')
+                    with patch('scholarly._scholarly.open', create=True,
+                               side_effect=PermissionError('File is locked')):
+                        with self.assertRaisesRegex(PermissionError, 'File is locked'):
+                            export(locked, **options)
+                    self.assertEqual(locked.read_bytes(), b'existing export')
+
+    def test_mandates_preserve_existing_file_without_overwrite_permission(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        with TemporaryDirectory() as directory, patch.object(Navigator(), '_get_page') as get_page:
+            destination = Path(directory) / 'mandates.csv'
+            destination.write_bytes(b'existing export')
+            with self.assertRaisesRegex(ValueError, 'already exists'):
+                scholarly.download_mandates_csv(destination, include_links=False)
+
+            get_page.assert_not_called()
+            self.assertEqual(destination.read_bytes(), b'existing export')
+
 
 class TestRequestAttempts(unittest.TestCase):
     def setUp(self):
