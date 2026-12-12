@@ -16,9 +16,8 @@ class PublicationSource(str, Enum):
     * Appearing as a PUBLICATION SNIPPET and
     * Appearing as a paper in an AUTHOR PAGE
 
-    ------------
+    **Publication search snippet**
 
-    "PUBLICATION SEARCH SNIPPET".
     This form captures the publication  when it appears as a "snippet" in
     the context of the results of a publication search. For example:
 
@@ -43,8 +42,7 @@ class PublicationSource(str, Enum):
     We can fill these snippets by clicking on the "Cite" button" and get back the MLA/APA/Chicago/...
     citations forms, PLUS links for BibTeX, EndNote, RefMan, and RefWorks.
 
-    ------------
-    "AUTHOR PUBLICATION ENTRY"
+    **Author publication entry**
 
     We also have publications that appear in the "author pages" of Google Scholar.
     These publications are often a set of publications "merged" together.
