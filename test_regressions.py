@@ -391,6 +391,62 @@ class TestCaseLawSearch(unittest.TestCase):
                 self.assertEqual(api.call_count, requests_made)
 
 
+class TestAffiliationSearch(unittest.TestCase):
+    def test_filters_use_work_affiliations_and_paginate_on_demand(self):
+        from scholarly import scholarly
+
+        institution = {'id': 'https://openalex.org/I42', 'display_name': 'Example University', 'country_code': 'CL'}
+        wrong_country = dict(institution, country_code='US')
+        work = {'id': 'https://openalex.org/W1', 'display_name': 'A paper', 'publication_year': 2024,
+                'doi': None, 'authorships': [{'institutions': [institution]}, {'institutions': [institution]}]}
+        unrelated = dict(work, id='https://openalex.org/W2', authorships=[{'institutions': [wrong_country]}])
+        no_evidence = dict(work, id='https://openalex.org/W3', authorships=[], institutions=[institution])
+        pages = [Mock(status_code=200, json=Mock(return_value={'results': [work, unrelated, no_evidence],
+                                                              'meta': {'next_cursor': 'opaque+='}})),
+                 Mock(status_code=200, json=Mock(return_value={'results': [dict(work, id='https://openalex.org/W4')],
+                                                              'meta': {'next_cursor': None}}))]
+        with patch.dict('os.environ', {'OPENALEX_API_KEY': 'fixture-key'}), \
+                patch('requests.get', side_effect=pages) as fetch:
+            results = scholarly.search_pubs_by_affiliation('marine biodiversity', institution_id='https://openalex.org/I42',
+                                                            country='cl')
+            fetch.assert_not_called()
+            first = next(results)
+            self.assertEqual(first['title'], 'A paper')
+            self.assertEqual(first['institutions'], [institution])
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual([work['id'] for work in results], ['https://openalex.org/W4'])
+        params = {'search': 'marine biodiversity', 'filter': 'institutions.id:I42,institutions.country_code:CL',
+                  'select': 'id,display_name,publication_year,doi,authorships'}
+        self.assertEqual(fetch.call_args_list, [
+            call('https://api.openalex.org/works', params=dict(params, cursor='*'),
+                 headers={'Authorization': 'Bearer fixture-key'}, timeout=30, allow_redirects=False),
+            call('https://api.openalex.org/works', params=dict(params, cursor='opaque+='),
+                 headers={'Authorization': 'Bearer fixture-key'}, timeout=30, allow_redirects=False),
+        ])
+
+    def test_invalid_filters_do_not_make_requests(self):
+        from scholarly import scholarly
+
+        with patch('requests.get') as fetch:
+            for args in ({}, {'country': 'Chile'}, {'country': 'C1'}, {'institution_id': '42'},
+                         {'institution_id': 'https://example.org/I42'}, {'institution_id': 'I42|I43'}):
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    scholarly.search_pubs_by_affiliation('test', **args)
+        fetch.assert_not_called()
+
+    def test_empty_anonymous_search_and_http_errors(self):
+        from scholarly import scholarly
+
+        with patch.dict('os.environ', {'OPENALEX_API_KEY': ''}), patch('requests.get') as fetch:
+            fetch.return_value = Mock(status_code=200, json=Mock(return_value={'results': [], 'meta': {}}))
+            self.assertEqual(list(scholarly.search_pubs_by_affiliation(country='CL')), [])
+            self.assertEqual(fetch.call_args.kwargs['headers'], {})
+            self.assertNotIn('search', fetch.call_args.kwargs['params'])
+            fetch.return_value = Mock(status_code=429)
+            with self.assertRaisesRegex(RuntimeError, 'OpenAlex returned HTTP 429'):
+                list(scholarly.search_pubs_by_affiliation(institution_id='I42'))
+
+
 class TestBibtexInstallation(unittest.TestCase):
     def _export_bibtex(self, bibtex):
         from bs4 import BeautifulSoup

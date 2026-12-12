@@ -234,6 +234,22 @@ these records. Following cited-by and related-article links still uses the
 direct Scholar methods. See the `Google Scholar API documentation
 <https://serpapi.com/google-scholar-api>`_ for the provider's response fields.
 
+``search_pubs_by_affiliation``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Search OpenAlex works using an institution attached to the work's authorships.
+Pass an OpenAlex institution ID or URL, a two-letter country code, or both.
+When combined, the two filters can match different affiliations on the same work.
+
+.. code:: python
+
+    >>> works = scholarly.search_pubs_by_affiliation('marine biodiversity', country='CL')
+    >>> work = next(works, None)
+
+The result includes the OpenAlex ID, bibliographic metadata and institutions
+recorded on the publication. Set ``OPENALEX_API_KEY`` to read additional pages.
+See the `OpenAlex authorships guide <https://help.openalex.org/data/authorships/>`_.
+
 ``search_case_law``
 ^^^^^^^^^^^^^^^^^^^
 

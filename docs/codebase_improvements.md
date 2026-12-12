@@ -127,7 +127,8 @@ Enable the process-local search cache with `scholarly.set_cache(ttl=300, max_ent
 
 `scholarly.search_case_law()` searches U.S. opinion clusters using the [CourtListener REST API](https://wiki.free.law/c/courtlistener/help/api/rest/v4/search) with `COURTLISTENER_API_TOKEN`. The live unauthenticated request returned HTTP 401. Offline cases cover the documented metadata, pagination and HTTP failures. The search returns a link to each available decision. [Upstream #505](https://github.com/scholarly-python-package/scholarly/issues/505)
 
+`scholarly.search_pubs_by_affiliation()` filters OpenAlex works by institution and country using the affiliations on each work. It checks the returned authorships before yielding a match. It does not use a Scholar profile affiliation to classify a paper. [OpenAlex authorships](https://help.openalex.org/data/authorships/) · [Upstream #514](https://github.com/scholarly-python-package/scholarly/issues/514)
+
 | Item | Acceptance criteria |
 | --- | --- |
-| Publication affiliation filters ([#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Require affiliation metadata tied to each publication before offering a filter by organization or country. Scholar profile affiliations describe the author profile and may differ from the affiliation on a particular publication. |
 | Documentation ([#199](https://github.com/scholarly-python-package/scholarly/issues/199), [#406](https://github.com/scholarly-python-package/scholarly/issues/406)) | Document supported search filters and operators against verified query URLs. Keep examples reproducible with small sets of saved results. |

@@ -232,6 +232,24 @@ class Publication(TypedDict, total=False):
     source: PublicationSource
     container_type: str
 
+class WorkInstitution(TypedDict):
+    """An institution linked to an authorship on a specific work."""
+
+    id: str
+    display_name: Optional[str]
+    country_code: Optional[str]
+
+
+class AffiliatedWork(TypedDict):
+    """OpenAlex work metadata and institutions on the work's authorships."""
+
+    id: str
+    title: Optional[str]
+    publication_year: Optional[int]
+    doi: Optional[str]
+    institutions: List[WorkInstitution]
+
+
 class CaseLawResult(TypedDict):
     """Metadata for a CourtListener case, which can group several opinions."""
 

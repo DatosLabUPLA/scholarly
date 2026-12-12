@@ -10,12 +10,13 @@ import re
 from typing import Dict, Generator, Iterator, List, Optional, Union
 from ._courtlistener import _search_case_law
 from ._navigator import Navigator
+from ._openalex import _search_affiliations
 from ._proxy_generator import ProxyGenerator
 from ._serpapi import _SearchSerpApiIterator
 from dotenv import find_dotenv, load_dotenv
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser, _SearchScholarIterator
-from .data_types import Author, AuthorSource, CaseLawResult, CitesPerYear, Journal, Publication, PublicationSource
+from .data_types import AffiliatedWork, Author, AuthorSource, CaseLawResult, CitesPerYear, Journal, Publication, PublicationSource
 
 _AUTHSEARCH = '/citations?hl=en&view_op=search_authors&mauthors={0}'
 _KEYWORDSEARCH = '/citations?hl=en&view_op=search_authors&mauthors=label:{0}'
@@ -202,6 +203,16 @@ class _Scholarly:
                                   citations=citations, year_low=year_low, year_high=year_high,
                                   sort_by=sort_by, include_last_year=include_last_year, start_index=start_index)
         return self.__nav.search_publications(url)
+
+    def search_pubs_by_affiliation(self, query: str = '', *, institution_id: Optional[str] = None,
+                                   country: Optional[str] = None) -> Iterator[AffiliatedWork]:
+        """Search OpenAlex works by the institution or country of a work's authorships.
+
+        Use an OpenAlex institution ID or URL, a two-letter country code, or
+        both. When combined, the conditions can match different authorships
+        of the same work. Set ``OPENALEX_API_KEY`` to read beyond the first page.
+        """
+        return _search_affiliations(query, institution_id, country, os.environ.get('OPENALEX_API_KEY', '').strip())
 
     def search_case_law(self, query: str) -> Iterator[CaseLawResult]:
         """Search U.S. case law using a CourtListener search query.
