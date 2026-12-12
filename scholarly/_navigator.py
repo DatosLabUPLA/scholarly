@@ -3,7 +3,7 @@ from __future__ import division
 from __future__ import print_function
 from __future__ import unicode_literals
 from threading import Lock
-from typing import Generator, Optional
+from typing import Generator, List, Optional
 from ._proxy_generator import ProxyGenerator, MaxTriesExceededException, DOSException
 from ._search_cache import _SearchCache
 
@@ -22,7 +22,7 @@ from selenium.webdriver.common.by import By
 from .publication_parser import _PUBLICATION_CACHE_SELECTOR, _SearchScholarIterator
 from .author_parser import AuthorParser, _organization_id_from_href
 from .publication_parser import PublicationParser
-from .data_types import Author, Publication, PublicationSource, ProxyMode
+from .data_types import Author, OrganizationResult, Publication, PublicationSource, ProxyMode
 
 
 _AUTHOR_CACHE_SELECTOR = 'div.gsc_1usr h3[class*="name"] a[href]'
@@ -63,12 +63,12 @@ class Navigator(object, metaclass=Singleton):
         self.got_403 = False
 
 
-    def set_logger(self, enable: bool):
+    def set_logger(self, enable: bool) -> None:
         """Enable or disable the logger for google scholar."""
 
         self.logger.setLevel((logging.INFO if enable else logging.CRITICAL))
 
-    def set_timeout(self, timeout: int):
+    def set_timeout(self, timeout: int) -> None:
         """Set timeout period in seconds for scholarly"""
         if timeout >= 0:
             self._TIMEOUT = timeout
@@ -85,7 +85,7 @@ class Navigator(object, metaclass=Singleton):
                 # In-flight requests can only write to the discarded cache.
                 self._search_cache = _SearchCache(cache.ttl, cache.max_entries)
 
-    def use_proxy(self, pg1: ProxyGenerator, pg2: ProxyGenerator = None):
+    def use_proxy(self, pg1: Optional[ProxyGenerator], pg2: Optional[ProxyGenerator] = None) -> None:
         if pg1 is not None:
             self.pm1 = pg1
 
@@ -386,10 +386,10 @@ class Navigator(object, metaclass=Singleton):
                 link.decompose()
         return heading.get_text(' ', strip=True) or None
 
-    def search_organization(self, url: str, fromauthor: bool) -> list:
+    def search_organization(self, url: str, fromauthor: bool) -> List[OrganizationResult]:
         """Read institution results, optionally checking the first author's profile."""
         soup = self._get_soup(url)
-        results = []
+        results: List[OrganizationResult] = []
         for link in soup.select('h3.gsc_inst_res a[href]'):
             organization_id = _organization_id_from_href(link['href'])
             name = link.get_text(' ', strip=True)

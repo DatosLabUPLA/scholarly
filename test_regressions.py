@@ -49,6 +49,17 @@ class TestCitationYearBins(unittest.TestCase):
 
 
 class TestSearchTyping(unittest.TestCase):
+    def test_public_mutators_and_organization_records_have_accurate_types(self):
+        from typing import List
+
+        from scholarly import scholarly, ProxyGenerator
+        from scholarly.data_types import OrganizationResult
+
+        self.assertEqual(get_type_hints(scholarly.use_proxy)['secondary_proxy_generator'], Optional[ProxyGenerator])
+        self.assertEqual(get_type_hints(scholarly.set_timeout)['return'], type(None))
+        self.assertEqual(get_type_hints(scholarly.search_org)['return'], List[OrganizationResult])
+        self.assertEqual(get_type_hints(OrganizationResult), {'Organization': str, 'id': str, 'fromauthor': bool})
+
     def test_year_filters_are_optional_and_still_build_the_same_query(self):
         from scholarly import scholarly
         from scholarly._navigator import Navigator

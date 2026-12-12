@@ -49,6 +49,11 @@ Homepage = "https://github.com/scholarly-python-package/scholarly"
 include = ["scholarly", "scholarly.*"]
 namespaces = false
 
+[tool.mypy]
+files = ["scholarly/data_types.py", "scholarly/_search_cache.py", "scholarly/_courtlistener.py", "scholarly/_openalex.py"]
+follow_imports = "silent"
+ignore_missing_imports = true
+
 [tool.codespell]
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
 skip = '.git*'

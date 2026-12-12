@@ -232,6 +232,17 @@ class Publication(TypedDict, total=False):
     source: PublicationSource
     container_type: str
 
+class _OrganizationIdentity(TypedDict):
+    Organization: str
+    id: str
+
+
+class OrganizationResult(_OrganizationIdentity, total=False):
+    """A Scholar organization link, optionally read from an author profile."""
+
+    fromauthor: bool
+
+
 class WorkInstitution(TypedDict):
     """An institution linked to an authorship on a specific work."""
 

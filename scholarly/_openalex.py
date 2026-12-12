@@ -1,7 +1,7 @@
 """Publication affiliation search using OpenAlex work-level authorships."""
 
 import re
-from typing import Iterator, Optional
+from typing import Dict, Iterator, Optional
 
 import requests
 
@@ -54,8 +54,8 @@ def _read_works(params: dict, api_key: str) -> dict:
     return page
 
 
-def _row_institutions(row: dict) -> dict:
-    institutions = {}
+def _row_institutions(row: dict) -> Dict[str, WorkInstitution]:
+    institutions: Dict[str, WorkInstitution] = {}
     for authorship in row.get('authorships') or []:
         for institution in authorship.get('institutions') or []:
             match = _INSTITUTION_ID.fullmatch(institution.get('id') or '')

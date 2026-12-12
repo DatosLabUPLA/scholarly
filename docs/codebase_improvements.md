@@ -30,20 +30,12 @@ retry paths and unexpected errors.
 
 ---
 
-## 4) Improve API typing and static analysis coverage (medium impact, medium effort)
+## 4) API typing and static analysis
 
-### Current state
-- Some modules have selective type hints; many public methods still have partial/no type coverage.
-- Dynamic dictionary payloads are common and can be error-prone.
-
-### Why improve
-- Better typing helps contributors navigate the code and reduces regressions.
-- Static analysis can catch interface mismatches early.
-
-### Recommended actions
-1. Incrementally type annotate public methods in `_scholarly.py`, `_navigator.py`, and parsers.
-2. Introduce `TypedDict`/dataclass models for frequently used payload shapes.
-3. Add `mypy` (or pyright) in non-blocking mode first, then tighten gradually.
+Organization results have a `TypedDict` and public annotations cover proxy
+configuration, exports and search return types. The advisory mypy job checks
+data types, the cache and the CourtListener and OpenAlex adapters. Expand its
+coverage incrementally as annotations are added to the remaining modules.
 
 ---
 

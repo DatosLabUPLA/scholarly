@@ -16,7 +16,9 @@ from ._serpapi import _SearchSerpApiIterator
 from dotenv import find_dotenv, load_dotenv
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser, _SearchScholarIterator
-from .data_types import AffiliatedWork, Author, AuthorSource, CaseLawResult, CitesPerYear, Journal, Publication, PublicationSource
+from .data_types import (
+    AffiliatedWork, Author, AuthorSource, CaseLawResult, CitesPerYear, Journal, OrganizationResult, Publication, PublicationSource,
+)
 
 _AUTHSEARCH = '/citations?hl=en&view_op=search_authors&mauthors={0}'
 _KEYWORDSEARCH = '/citations?hl=en&view_op=search_authors&mauthors=label:{0}'
@@ -53,8 +55,8 @@ class _Scholarly:
 
         return self.__nav._set_retries(num_retries)
 
-    def use_proxy(self, proxy_generator: ProxyGenerator,
-                  secondary_proxy_generator: ProxyGenerator = None) -> None:
+    def use_proxy(self, proxy_generator: Optional[ProxyGenerator],
+                  secondary_proxy_generator: Optional[ProxyGenerator] = None) -> None:
         """Select which proxy method to use.
 
         See the available ProxyGenerator methods.
@@ -81,13 +83,13 @@ class _Scholarly:
         self.__nav.use_proxy(proxy_generator, secondary_proxy_generator)
 
 
-    def set_logger(self, enable: bool):
+    def set_logger(self, enable: bool) -> None:
         """Enable or disable the logger for google scholar.
         Enabled by default
         """
         self.__nav.set_logger(enable)
 
-    def set_timeout(self, timeout: int):
+    def set_timeout(self, timeout: int) -> None:
         """Set timeout period in seconds for scholarly"""
         self.__nav.set_timeout(timeout)
 
@@ -228,7 +230,7 @@ class _Scholarly:
             raise ValueError('Set COURTLISTENER_API_TOKEN to search CourtListener.')
         return _search_case_law(query.strip(), token)
 
-    def search_citedby(self, publication_id: Union[int, str], **kwargs):
+    def search_citedby(self, publication_id: Union[int, str], **kwargs) -> _SearchScholarIterator:
         """Searches by Google Scholar publication id and returns a generator of Publication objects.
 
         :param publication_id: Google Scholar publication id
@@ -278,7 +280,8 @@ class _Scholarly:
         url = _AUTHSEARCH.format(requests.utils.quote(name))
         return self.__nav.search_authors(url)
 
-    def fill(self, object: dict, sections=[], sortby: str = "citedby", publication_limit: int = 0) -> Author or Publication:
+    def fill(self, object: Union[Author, Publication], sections: List[str] = [],
+             sortby: str = "citedby", publication_limit: int = 0) -> Union[Author, Publication]:
         """Fills the object according to its type.
         If the container type is Author it will fill the additional author fields
         If it is Publication it will fill it accordingly.
@@ -309,7 +312,7 @@ class _Scholarly:
             object = publication_parser.fill(object, include_abstract='no_abstract' not in (sections or ()))
         return object
 
-    def bibtex(self, object: Publication)->str:
+    def bibtex(self, object: Publication) -> Optional[str]:
         """Returns a bibtex entry for a publication that has either Scholar source
         or citation source
 
@@ -537,7 +540,7 @@ class _Scholarly:
             url = self.fill(object).get('url_related_articles')
         return self.__nav.search_publications(url) if url else iter(())
 
-    def pprint(self, object: Author or Publication)->None:
+    def pprint(self, object: Union[Author, Publication]) -> None:
         """Pretty print an Author or Publication container object
 
         :param object: Publication or Author container object
@@ -572,7 +575,7 @@ class _Scholarly:
         del to_print['container_type']
         print(pprint.pformat(to_print).encode("utf-8"))
 
-    def search_org(self, name: str, fromauthor: bool = False) -> list:
+    def search_org(self, name: str, fromauthor: bool = False) -> List[OrganizationResult]:
         """
         Search by organization name and return a list of possible disambiguations.
 
@@ -624,8 +627,8 @@ class _Scholarly:
         url = _ORGSEARCH.format(organization_id)
         return self.__nav.search_authors(url)
 
-    def download_mandates_csv(self, filename: str, overwrite: bool = False,
-                              include_links: bool =True):
+    def download_mandates_csv(self, filename: Union[str, os.PathLike], overwrite: bool = False,
+                              include_links: bool = True) -> str:
         """
         Download the CSV file of the current mandates.
 
@@ -753,7 +756,8 @@ class _Scholarly:
         except KeyError:
             raise ValueError("Invalid category: %s. Choose one from %s", category, self.journal_categories.keys())
 
-    def save_journals_csv(self, filename, category="English", subcategory=None, include_comments=False):
+    def save_journals_csv(self, filename: Union[str, os.PathLike], category: str = "English",
+                          subcategory: Optional[str] = None, include_comments: bool = False) -> Dict[int, Journal]:
         """
         Save a list of journals to a file in CSV format.
 

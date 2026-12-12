@@ -4,7 +4,7 @@ from collections import OrderedDict
 from math import isfinite
 from threading import Lock
 from time import monotonic
-from typing import Optional, Tuple
+from typing import Optional, OrderedDict as OrderedDictType, Tuple
 
 
 class _SearchCache:
@@ -16,7 +16,7 @@ class _SearchCache:
             raise ValueError('Cache max_entries must be a positive integer.')
         self.ttl = ttl
         self.max_entries = max_entries
-        self._entries = OrderedDict()
+        self._entries: OrderedDictType[Tuple[str, str], Tuple[float, str]] = OrderedDict()
         self._lock = Lock()
 
     def get(self, key: Tuple[str, str]) -> Optional[str]:
