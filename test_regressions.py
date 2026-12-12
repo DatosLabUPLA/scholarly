@@ -1,7 +1,7 @@
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 class TestBibtexInstallation(unittest.TestCase):
@@ -233,3 +233,95 @@ class TestProxyTransport(unittest.TestCase):
             self.assertTrue(self.proxy.SingleProxy('socks5://127.0.0.1:9050'))
 
         self.assertFalse(self.proxy.get_session().is_closed)
+
+
+class TestFreeProxies(unittest.TestCase):
+    def setUp(self):
+        from scholarly import ProxyGenerator
+
+        self.proxy = ProxyGenerator()
+        self.addCleanup(lambda: self.proxy.get_session().close())
+        self.clock = 0
+        clock = patch('scholarly._proxy_generator.time', new=Mock(
+            time=lambda: self.clock, monotonic=lambda: self.clock, sleep=self.advance_clock,
+        ))
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def advance_clock(self, seconds):
+        self.clock += seconds
+
+    def test_empty_lists_return_false_after_the_wait_window(self):
+        from fp.fp import FreeProxy
+
+        direct = self.proxy.get_session()
+        with patch.object(FreeProxy, 'get_proxy_list', autospec=True, return_value=[]) as lists, \
+                patch.object(self.proxy, '_check_proxy') as check_proxy:
+            self.assertFalse(self.proxy.FreeProxies(wait_time=2))
+
+        self.assertEqual([entry.kwargs for entry in lists.call_args_list],
+                         [{'repeat': False}, {'repeat': True}])
+        check_proxy.assert_not_called()
+        self.assertIs(self.proxy.get_session(), direct)
+        self.assertFalse(self.proxy.has_proxy())
+
+    def test_an_initially_empty_list_can_recover(self):
+        from fp.fp import FreeProxy
+
+        with patch.object(FreeProxy, 'get_proxy_list', autospec=True,
+                          side_effect=[[], ['127.0.0.1:9000']]), \
+                patch.object(self.proxy, '_check_proxy', return_value=True) as check_proxy:
+            self.assertTrue(self.proxy.FreeProxies(wait_time=2))
+
+        check_proxy.assert_called_once_with({
+            'http://': 'http://127.0.0.1:9000', 'https://': 'http://127.0.0.1:9000',
+        })
+
+    def test_a_rejected_address_is_not_checked_again_in_the_next_list(self):
+        from fp.fp import FreeProxy
+
+        with patch.object(FreeProxy, 'get_proxy_list', autospec=True,
+                          return_value=['127.0.0.1:9000']), \
+                patch.object(self.proxy, '_check_proxy', return_value=False) as check_proxy:
+            self.assertFalse(self.proxy.FreeProxies(wait_time=2))
+
+        check_proxy.assert_called_once()
+
+    def test_last_candidate_is_used_before_refreshing_the_list(self):
+        from fp.fp import FreeProxy
+
+        address = '127.0.0.1:9000'
+        replacement = '127.0.0.1:9001'
+        with patch.object(FreeProxy, 'get_proxy_list', autospec=True,
+                          side_effect=[[address], [replacement, address]]) as lists, \
+                patch.object(self.proxy, '_check_proxy', return_value=True) as check_proxy:
+            self.assertTrue(self.proxy.FreeProxies(wait_time=2))
+            lists.assert_called_once()
+            active = self.proxy.get_session()
+            session, _ = self.proxy.get_next_proxy()
+
+        self.assertIsNot(session, active)
+        self.assertTrue(active.is_closed)
+        self.assertEqual(check_proxy.call_args_list, [
+            call({'http://': f'http://{url}', 'https://': f'http://{url}'})
+            for url in (address, replacement)
+        ])
+        self.assertEqual(lists.call_args.kwargs, {'repeat': True})
+
+    def test_exhaustion_after_a_working_proxy_raises_the_public_error(self):
+        from fp.errors import FreeProxyException
+        from fp.fp import FreeProxy
+
+        from scholarly import MaxTriesExceededException
+
+        with patch.object(FreeProxy, 'get_proxy_list', autospec=True,
+                          side_effect=[['127.0.0.1:9000'], FreeProxyException('unavailable')]), \
+                patch.object(self.proxy, '_check_proxy', return_value=True):
+            self.assertTrue(self.proxy.FreeProxies(wait_time=2))
+            active = self.proxy.get_session()
+            with self.assertRaises(MaxTriesExceededException):
+                self.proxy.get_next_proxy()
+
+        self.assertIs(self.proxy.get_session(), active)
+        self.assertFalse(active.is_closed)
+        self.assertFalse(self.proxy.has_proxy())

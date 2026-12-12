@@ -3,7 +3,7 @@ beautifulsoup4
 bibtexparser~=1.0
 deprecated
 fake-useragent
-free-proxy
+free-proxy>=1.1.0
 httpx[socks]>=0.28.1
 python-dotenv
 requests[socks]

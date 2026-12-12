@@ -1,4 +1,5 @@
 from typing import Callable
+from fp.errors import FreeProxyException
 from fp.fp import FreeProxy
 import random
 import logging
@@ -47,6 +48,7 @@ class ProxyGenerator(object):
         self.logger = logging.getLogger('scholarly')
 
         self._proxy_gen = None
+        self._dirty_freeproxies = set()
         # If we use a proxy or Tor, we set this to True
         self._proxy_works = False
         self.proxy_mode = None
@@ -164,6 +166,10 @@ class ProxyGenerator(object):
             self.logger.info(err)
             return (False, None)
 
+    @staticmethod
+    def _proxy_url(address):
+        return address if '://' in address else f'http://{address}'
+
     def _use_proxy(self, http: str, https: str = None) -> bool:
         """Allows user to set their own proxy for the connection session.
         Sets the proxy if it works.
@@ -178,7 +184,7 @@ class ProxyGenerator(object):
         if not (http or https):
             return False
         proxies = {
-            scheme: address if '://' in address else f'http://{address}'
+            scheme: self._proxy_url(address)
             for scheme, address in (('http://', http or https), ('https://', https or http))
         }
         if self.proxy_mode == ProxyMode.SCRAPERAPI:
@@ -486,34 +492,42 @@ class ProxyGenerator(object):
                 self.logger.warning("Could not close webdriver cleanly: %s", e)
 
     def _fp_coroutine(self, timeout=1, wait_time=120):
-        """A coroutine to continuously yield free proxies
-
-        It takes back the proxies that stopped working and marks it as dirty.
-        """
+        """Yield candidates and remember addresses reported as unusable."""
         freeproxy = FreeProxy(rand=False, timeout=timeout)
-        if not hasattr(self, '_dirty_freeproxies'):
-            self._dirty_freeproxies = set()
-        try:
-            all_proxies = freeproxy.get_proxy_list(repeat=False)  # free-proxy >= 1.1.0
-        except TypeError:
-            all_proxies = freeproxy.get_proxy_list()  # free-proxy < 1.1.0
-        all_proxies.reverse()  # Try the older proxies first
+        repeat = False
+        deadline = time.monotonic() + wait_time
+        while time.monotonic() < deadline:
+            try:
+                candidates = freeproxy.get_proxy_list(repeat=repeat)
+            except FreeProxyException as exc:
+                self.logger.debug("Unable to refresh the free proxy list: %s", exc)
+                candidates = []
+            repeat = True
 
-        t1 = time.time()
-        while (time.time()-t1 < wait_time):
-            proxy = all_proxies.pop()
-            if not all_proxies:
-                all_proxies = freeproxy.get_proxy_list()
-            if proxy in self._dirty_freeproxies:
-                continue
-            proxies = {'http://': proxy, 'https://': proxy}
-            proxy_works = self._check_proxy(proxies)
-            if proxy_works:
-                dirty_proxy = (yield proxy)
-                t1 = time.time()
-            else:
-                dirty_proxy = proxy
-            self._dirty_freeproxies.add(dirty_proxy)
+            # Keep the provider's order and consume this batch before refreshing.
+            for address in candidates:
+                candidate = self._proxy_url(address)
+                if candidate in self._dirty_freeproxies:
+                    continue
+                rejected = yield candidate
+                if rejected:
+                    self._dirty_freeproxies.add(self._proxy_url(rejected))
+                deadline = time.monotonic() + wait_time
+
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(1, remaining))
+
+    def _activate_next_proxy(self, next_candidate, rejected=None):
+        for _ in range(200):
+            try:
+                candidate = next_candidate(rejected)
+            except StopIteration:
+                break
+            if self._use_proxy(candidate):
+                return
+            rejected = candidate
+        raise MaxTriesExceededException("No working proxy candidates are available.")
 
     def FreeProxies(self, timeout=1, wait_time=120):
         """
@@ -521,7 +535,7 @@ class ProxyGenerator(object):
 
         :param timeout: Timeout for a single proxy in seconds, optional
         :type timeout: float
-        :param wait_time: Maximum time (in seconds) to wait until newer set of proxies become available at https://sslproxies.org/
+        :param wait_time: Time in seconds to keep polling while no new candidates are available.
         :type wait_time: float
         :returns: whether or not the proxy was set up successfully
         :rtype: {bool}
@@ -530,33 +544,21 @@ class ProxyGenerator(object):
             >>> pg = ProxyGenerator()
             >>> success = pg.FreeProxies()
         """
+        candidates = self._fp_coroutine(timeout=timeout, wait_time=wait_time)
+        next_candidate = candidates.send
+        previous_mode = self.proxy_mode
         self.proxy_mode = ProxyMode.FREE_PROXIES
-        # FreeProxies is the only mode that is assigned regardless of setup successfully or not.
-
-        self._fp_gen = self._fp_coroutine(timeout=timeout, wait_time=wait_time)
-        self._proxy_gen = self._fp_gen.send
-        proxy = self._proxy_gen(None)  # prime the generator
-        self.logger.debug("Trying with proxy %s", proxy)
-        proxy_works = self._use_proxy(proxy)
-        n_retries = 200
-        n_tries = 0
-
-        while (not proxy_works) and (n_tries < n_retries):
-            self.logger.debug("Trying with proxy %s", proxy)
-            proxy_works = self._use_proxy(proxy)
-            n_tries += 1
-            if not proxy_works:
-                proxy = self._proxy_gen(proxy)
-
-        if n_tries == n_retries:
-            n_dirty = len(self._dirty_freeproxies)
-            self._fp_gen.close()
-            msg = ("None of the free proxies are working at the moment. "
-                  f"Marked {n_dirty} proxies dirty. Try again after a few minutes."
-                  )
-            raise MaxTriesExceededException(msg)
-        else:
+        try:
+            self._activate_next_proxy(next_candidate)
+            self._proxy_gen = next_candidate
             return True
+        except MaxTriesExceededException as exc:
+            self.logger.debug("Free proxy setup failed: %s", exc)
+            return False
+        finally:
+            if self._proxy_gen is not next_candidate:
+                candidates.close()
+                self.proxy_mode = previous_mode
 
     def ScraperAPI(self, API_KEY, country_code=None, premium=False, render=False):
         """
@@ -641,9 +643,11 @@ class ProxyGenerator(object):
             if (num_tries):
                 self.logger.info("Try #%d failed. Switching proxy.", num_tries)
             # Try to get another proxy
-            new_proxy = self._proxy_gen(old_proxy)
-            while (not self._use_proxy(new_proxy)):
-                new_proxy = self._proxy_gen(new_proxy)
+            try:
+                self._activate_next_proxy(self._proxy_gen, old_proxy or self._proxies.get('http://'))
+            except MaxTriesExceededException:
+                self._proxy_gen = None
+                raise
             new_timeout = self._TIMEOUT # Reset timeout to default
         else:
             self._new_session()

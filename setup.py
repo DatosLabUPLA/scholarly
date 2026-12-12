@@ -29,7 +29,7 @@ setuptools.setup(
                       'bibtexparser~=1.0',
                       'deprecated',
                       'fake_useragent',
-                      'free-proxy',
+                      'free-proxy>=1.1.0',
                       'httpx[socks]>=0.28.1',
                       'python-dotenv',
                       'requests[socks]',
