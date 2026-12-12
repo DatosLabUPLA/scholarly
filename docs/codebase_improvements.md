@@ -115,9 +115,10 @@ BibTeX export includes an explicit DOI from existing metadata or a DOI resolver 
 
 Use `scholarly.fill(publication, sections=['no_abstract'])` to omit the abstract field. When the publication is already filled, this removes the field locally. [Upstream #539](https://github.com/scholarly-python-package/scholarly/issues/539)
 
+Publications expose `author_id` in source byline order, with an empty string for an unlinked author. IDs come from links already present in search results or author profile pages. Use `scholarly.search_author_id()` for an explicit profile lookup. [Upstream #538](https://github.com/scholarly-python-package/scholarly/issues/538)
+
 | Item | Acceptance criteria |
 | --- | --- |
-| Author metadata ([#538](https://github.com/scholarly-python-package/scholarly/issues/538)) | Expose existing author IDs or links, and make full profile retrieval opt-in. |
 | Counts and cache ([#524](https://github.com/scholarly-python-package/scholarly/issues/524), [#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Distinguish the reported total from the number of records observed. Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |
 | Organization lookup ([#588](https://github.com/scholarly-python-package/scholarly/issues/588), [#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Verify that the source explicitly associates an organization ID with a name before exposing a lookup. Require affiliation metadata from the source before offering a publication filter by organization or country. |
 | Additional sources ([SerpAPI #425](https://github.com/scholarly-python-package/scholarly/issues/425), [legal opinions #505](https://github.com/scholarly-python-package/scholarly/issues/505)) | Evaluate each separately. Use an explicit provider with its own response fixtures for SerpAPI, and identify a source that permits programmatic access before designing a legal-opinions parser. |

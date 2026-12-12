@@ -1,7 +1,7 @@
 import sys
 
 from enum import Enum
-from typing import List, Dict
+from typing import List, Dict, Union
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -111,7 +111,7 @@ class BibEntry(TypedDict, total=False):
     :param bib_id: bib entry id (source: PUBLICATION_SEARCH_SNIPPET)
     :param abstract: description of the publication
     :param title: title of the publication
-    :param author: list of author the author names that contributed to this publication
+    :param author: author names as a list in search snippets or a BibTeX author string in detailed records
     :param pub_year: the year the publication was first published
     :param venue: the venue of the publication (source: PUBLICATION_SEARCH_SNIPPET)
     :param journal: Journal Name
@@ -127,7 +127,7 @@ class BibEntry(TypedDict, total=False):
     bib_id: str
     abstract: str
     title: str
-    author: str
+    author: Union[str, List[str]]
     pub_year: str
     venue: str
     journal: str
@@ -167,7 +167,8 @@ class Publication(TypedDict, total=False):
 
     :param BibEntryCitation: contains additional information about the publication
     :param gsrank: position of the publication in the query (source: PUBLICATION_SEARCH_SNIPPET)
-    :param author_id: list of the corresponding author ids of the authors that contributed to the Publication (source: PUBLICATION_SEARCH_SNIPPET)
+    :param author_id: Scholar profile IDs in the order of the author names in the source byline.
+                      An empty string marks an author without a supported profile link.
     :param num_citations: number of citations of this Publication
     :param cites_id: This corresponds to a "single" publication on Google Scholar. Used in the web search
                        request to return all the papers that cite the publication. If cites_id =

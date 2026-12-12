@@ -1,7 +1,8 @@
 import re
-from typing import Iterator
+from typing import Iterator, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 import arrow
+from bs4 import BeautifulSoup, Tag
 from ._bibtex import format_entry, parse_entry
 from .data_types import BibEntry, Mandate, Publication, PublicationSource
 
@@ -17,6 +18,8 @@ _RELATED_ID = re.compile(r'related:([A-Za-z0-9_-]+):scholar\.google\.com/?')
 _MANDATES_URL = '/citations?view_op=view_mandate&hl=en&citation_for_view={0}'
 _DOI_NAME = re.compile(r'10\.[0-9]+(?:\.[0-9]+)*/[^\s\x00-\x1f\x7f]+')
 _DOI_HOSTS = ('doi.org', 'dx.doi.org')
+_AUTHOR_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
+_SEARCH_AUTHOR_NOISE = re.compile(r'\d|Proceedings|Conference|Journal|Transactions|[()\[\]]')
 
 _BIB_MAPPING = {
     'ENTRYTYPE': 'pub_type',
@@ -66,6 +69,61 @@ def _metadata_doi(value):
     if name[:4].lower() == 'doi:':
         name = name[4:].strip()
     return name if _DOI_NAME.fullmatch(name) else _doi_from_link(name)
+
+
+def _author_id_from_link(href: str) -> str:
+    if not href:
+        return ''
+    try:
+        url = urlsplit(href)
+    except ValueError:
+        return ''
+    if (url.path != '/citations' or url.scheme not in ('', 'http', 'https')
+            or (url.scheme and not url.netloc) or url.netloc.lower() not in ('', 'scholar.google.com')):
+        return ''
+    author_id = parse_qs(url.query).get('user', [''])[0]
+    return author_id if _AUTHOR_PROFILE_ID.fullmatch(author_id) else ''
+
+
+def _author_credit_fragments(element: Tag, remaining: Optional[int]) -> Iterator[Tuple[str, str]]:
+    """Split on commas outside links so a linked name stays together."""
+    name = []
+    href = ''
+    for node in element.strings:
+        if remaining == 0:
+            break
+        text = str(node)[:remaining]
+        if remaining is not None:
+            remaining -= len(text)
+        link = node.find_parent('a', href=True)
+        if link is not None:
+            name.append(text)
+            href = href or link['href']
+            continue
+        parts = text.split(',')
+        for part in parts[:-1]:
+            name.append(part)
+            yield ''.join(name), href
+            name = []
+            href = ''
+        name.append(parts[-1])
+    yield ''.join(name), href
+
+
+def _author_credits(element: Tag, *, search_snippet: bool = False) -> Iterator[Tuple[str, str]]:
+    remaining = None
+    if search_snippet:
+        byline = element.get_text().replace('\xa0', ' ').partition(' - ')[0]
+        remaining = len(byline)
+    for name, href in _author_credit_fragments(element, remaining):
+        name = name.strip()
+        if search_snippet:
+            name = name.replace('\xa0', ' ').replace('&amp;', '&')
+            if _SEARCH_AUTHOR_NOISE.search(name):
+                continue
+            name = name.replace('…', '').strip()
+        if name:
+            yield name, _author_id_from_link(href)
 
 
 def remap_bib(parsed_bib: dict, mapping: dict, data_types:dict ={}) -> BibEntry:
@@ -167,6 +225,8 @@ class PublicationParser(object):
             publication['bib']['pub_year'] = year.text.strip()
 
         author_citation = __data.find_all('div', class_='gs_gray')
+        if author_citation and author_citation[0].find('a', href=True):
+            self._set_profile_authors(publication, author_citation[0], only_linked=True)
         try:
             citation = author_citation[1].text
         except IndexError:
@@ -194,33 +254,22 @@ class PublicationParser(object):
         else:
             return publication
 
-    def _get_authorlist(self, authorinfo):
-        authorlist = list()
-        text = authorinfo.split(' - ')[0]
-        for i in text.split(','):
-            i = i.strip()
-            if bool(re.search(r'\d', i)):
-                continue
-            if ("Proceedings" in i or "Conference" in i or "Journal" in i or
-                    "(" in i or ")" in i or "[" in i or "]" in i or
-                    "Transactions" in i):
-                continue
-            i = i.replace("…", "")
-            authorlist.append(i)
-        return authorlist
-
-
     def _get_author_id_list(self, authorinfo_inner_html):
-        author_id_list = list()
-        html = authorinfo_inner_html.split(' - ')[0]
-        for author_html in html.split(','):
-            author_html = author_html.strip()
-            match = re.search('\\?user=(.*?)&amp;', author_html)
-            if match:
-                author_id_list.append(match.groups()[0])
-            else:
-                author_id_list.append("")
-        return author_id_list
+        authorinfo = BeautifulSoup(authorinfo_inner_html, 'html.parser')
+        return [author_id for _, author_id in _author_credits(authorinfo, search_snippet=True)]
+
+    @staticmethod
+    def _set_profile_authors(publication: Publication, element: Tag, *, only_linked: bool = False) -> None:
+        credits = list(_author_credits(element))
+        author_ids = [author_id for _, author_id in credits]
+        if only_linked and not any(author_ids):
+            return
+        authors = ' and '.join(name for name, _ in credits)
+        previous_ids = publication.get('author_id', [])
+        if authors == publication['bib'].get('author') and len(previous_ids) == len(author_ids):
+            author_ids = [author_id or previous_id for author_id, previous_id in zip(author_ids, previous_ids)]
+        publication['bib']['author'] = authors
+        publication['author_id'] = author_ids
 
     def _scholar_pub(self, __data, publication: Publication):
         databox = __data.find('div', class_='gs_ri')
@@ -249,9 +298,9 @@ class PublicationParser(object):
         authorinfo = author_div_element.text
         authorinfo = authorinfo.replace(u'\xa0', u' ')       # NBSP
         authorinfo = authorinfo.replace(u'&amp;', u'&')      # Ampersand
-        publication['bib']["author"] = self._get_authorlist(authorinfo)
-        authorinfo_html = author_div_element.decode_contents()
-        publication["author_id"] = self._get_author_id_list(authorinfo_html)
+        credits = list(_author_credits(author_div_element, search_snippet=True))
+        publication['bib']['author'] = [name for name, _ in credits]
+        publication['author_id'] = [author_id for _, author_id in credits]
 
         # There are 4 (known) patterns in the author/venue/year/host line:
         #  (A) authors - host
@@ -341,9 +390,8 @@ class PublicationParser(object):
             for item in soup.find_all('div', class_='gs_scl'):
                 key = item.find(class_='gsc_oci_field').text.strip().lower()
                 val = item.find(class_='gsc_oci_value')
-                if key == 'authors' or key == 'inventors':
-                    publication['bib']['author'] = ' and '.join(
-                        [i.strip() for i in val.text.split(',')])
+                if key in ('authors', 'inventors'):
+                    self._set_profile_authors(publication, val)
                 elif key == 'journal':
                     publication['bib']['journal'] = val.text
                 elif key == 'conference':

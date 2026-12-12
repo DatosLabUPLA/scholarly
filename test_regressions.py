@@ -336,6 +336,94 @@ class TestPublicationAbstract(unittest.TestCase):
         get_page.assert_not_called()
 
 
+class TestPublicationAuthorIds(unittest.TestCase):
+    credits = ('<a href="/citations?user=Ana_1"><span>Pérez, Ana</span></a>, Plain Author, '
+               '<a href="https://scholar.google.com/citations?hl=en&amp;user=Joao-2">João Lima</a>, '
+               '<a href="https://example.org/citations?user=Unrelated">Foreign Author</a>')
+    names = ['Pérez, Ana', 'Plain Author', 'João Lima', 'Foreign Author']
+    profile_ids = ['Ana_1', '', 'Joao-2', '']
+
+    def test_search_snippet_keeps_ids_aligned_with_displayed_names(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        html = f'''
+            <div id="gs_res_glb" data-sva="/save?id={{id}}"></div>
+            <div class="gs_r gs_or gs_scl" data-cid="paper" data-rp="0">
+                <div class="gs_ri"><h3 class="gs_rt">Paper</h3>
+                    <div class="gs_a">{self.credits}…&nbsp;<span>- </span>
+                    <a href="/citations?user=Venue">Journal</a></div>
+                    <div class="gs_fl"></div>
+                </div>
+            </div>'''
+        with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+            result = next(scholarly.search_pubs('paper'))
+
+        self.assertEqual(result['bib']['author'], self.names)
+        self.assertEqual(result['author_id'], self.profile_ids)
+        get_page.assert_called_once()
+
+    def test_filled_author_publication_exposes_only_ids_in_the_details(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        record = {'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                  'author_pub_id': 'author:paper', 'filled': False, 'bib': {}}
+        html = ('<div id="gsc_oci_title">Paper</div><div class="gs_scl">'
+                '<div class="gsc_oci_field">Authors</div>'
+                f'<div class="gsc_oci_value">{self.credits}</div></div>')
+        with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+            self.assertIs(scholarly.fill(record), record)
+
+        self.assertEqual(record['bib']['author'], ' and '.join(self.names))
+        self.assertEqual(record['author_id'], self.profile_ids)
+        get_page.assert_called_once()
+
+    def test_author_publication_listing_reuses_links_without_filling_the_publication(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        author = {'container_type': 'Author', 'scholar_id': 'owner', 'filled': []}
+        html = f'''
+            <link rel="canonical" href="https://scholar.google.com/citations?user=owner">
+            <table><tr class="gsc_a_tr"><td>
+                <a class="gsc_a_at" href="/citations?citation_for_view=owner:paper">Paper</a>
+                <div class="gs_gray">{self.credits}</div><div class="gs_gray">Journal, 2026</div>
+            </td></tr><tr class="gsc_a_tr"><td>
+                <a class="gsc_a_at" href="/citations?citation_for_view=owner:other">Other</a>
+                <div class="gs_gray">Authors without links</div><div class="gs_gray">Journal, 2026</div>
+            </td></tr></table>
+            <button id="gsc_bpf_more" disabled>More</button>'''
+        with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+            publications = scholarly.fill(author, sections=['publications'])['publications']
+
+        self.assertFalse(publications[0]['filled'])
+        self.assertEqual(publications[0]['bib']['author'], ' and '.join(self.names))
+        self.assertEqual(publications[0]['author_id'], self.profile_ids)
+        self.assertNotIn('author_id', publications[1])
+        self.assertNotIn('author', publications[1]['bib'])
+        get_page.assert_called_once()
+
+    def test_filling_preserves_known_ids_when_the_same_names_have_no_links(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        record = {'container_type': 'Publication', 'source': PublicationSource.AUTHOR_PUBLICATION_ENTRY,
+                  'author_pub_id': 'author:paper', 'filled': False,
+                  'bib': {'author': 'Ana Pérez and João Lima'}, 'author_id': ['Ana_1', 'Joao-2']}
+        html = ('<div id="gsc_oci_title">Paper</div><div class="gs_scl">'
+                '<div class="gsc_oci_field">Authors</div>'
+                '<div class="gsc_oci_value">Ana Pérez, João Lima</div></div>')
+        with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+            scholarly.fill(record)
+
+        self.assertEqual(record['bib']['author'], 'Ana Pérez and João Lima')
+        self.assertEqual(record['author_id'], ['Ana_1', 'Joao-2'])
+        get_page.assert_called_once()
+
+
 class TestSearchResults(unittest.TestCase):
     def test_a_result_with_an_extra_class_is_returned_once_in_page_order(self):
         from scholarly import scholarly
