@@ -1,6 +1,6 @@
 arrow
 beautifulsoup4
-bibtexparser
+bibtexparser~=1.0
 deprecated
 fake-useragent
 free-proxy
