@@ -129,6 +129,4 @@ Enable the process-local search cache with `scholarly.set_cache(ttl=300, max_ent
 
 `scholarly.search_pubs_by_affiliation()` filters OpenAlex works by institution and country using the affiliations on each work. It checks the returned authorships before yielding a match. It does not use a Scholar profile affiliation to classify a paper. [OpenAlex authorships](https://help.openalex.org/data/authorships/) · [Upstream #514](https://github.com/scholarly-python-package/scholarly/issues/514)
 
-| Item | Acceptance criteria |
-| --- | --- |
-| Documentation ([#199](https://github.com/scholarly-python-package/scholarly/issues/199), [#406](https://github.com/scholarly-python-package/scholarly/issues/406)) | Document supported search filters and operators against verified query URLs. Keep examples reproducible with small sets of saved results. |
+The quickstart documents Scholar's quoted queries, author operator and supported search options. An offline fixture verifies the generated URL and parses a saved result. [Upstream #199](https://github.com/scholarly-python-package/scholarly/issues/199) · [Upstream #406](https://github.com/scholarly-python-package/scholarly/issues/406)

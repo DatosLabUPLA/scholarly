@@ -215,6 +215,34 @@ Please note that the ``author_id`` array is positionally matching with
 the ``author`` array. You can use the ``author_id`` to get further
 details about the author using the ``search_author_id`` method.
 
+Search terms, filters and ordering
+''''''''''''''''''''''''''''''''''
+
+Google Scholar supports ``author:"d knuth"`` for an author and quotation
+marks around a title or phrase. Use both in the query string to combine them.
+See `Google Scholar Search Help <https://scholar.google.com/intl/en/scholar/help.html>`_.
+
+.. code:: python
+
+    query = 'author:"d knuth" "sorting and searching"'
+    results = scholarly.search_pubs(query, year_low=2000, year_high=2020,
+                                    patents=False, citations=False,
+                                    sort_by='date', start_index=10)
+    first = next(results, None)
+
+``year_low`` and ``year_high`` set the publication-year range. Both are
+optional. ``patents=False`` excludes patents and ``citations=False`` excludes
+citation-only entries. These booleans default to ``True``. ``sort_by`` defaults
+to ``'relevance'``. With ``sort_by='date'``, ``include_last_year`` can be
+``'abstracts'`` (the default) or ``'everything'``. ``start_index`` is a zero-based
+offset and defaults to ``0``.
+
+The direct provider encodes the query and these options as ``q``, ``as_ylo``,
+``as_yhi``, ``as_sdt``, ``as_vis``, ``scisbd`` and ``start`` on ``/scholar``.
+The example's URL and parsing are covered by a saved HTML fixture. For a
+query built with Scholar's Advanced Search form, pass its ``/scholar?...``
+path and query string to ``search_pubs_custom_url()``.
+
 To search through SerpAPI, set ``SERPAPI_API_KEY`` in your environment and
 select the provider for that query. Installing an extra package is unnecessary.
 

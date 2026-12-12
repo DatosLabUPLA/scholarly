@@ -49,6 +49,23 @@ class TestSearchTyping(unittest.TestCase):
                     self.assertEqual(list(method(argument)), [])
 
 
+class TestDocumentedSearch(unittest.TestCase):
+    def test_scholar_author_phrase_and_filters_match_the_documented_url(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        query = 'author:"d knuth" "sorting and searching"'
+        with patch.object(Navigator(), '_get_page', return_value=_publication_search_page('Example')) as fetch:
+            publications = scholarly.search_pubs(query, year_low=2000, year_high=2020, patents=False,
+                                                 citations=False, sort_by='date', start_index=10)
+            self.assertEqual([entry['bib']['title'] for entry in publications], ['Example'])
+        url = urlsplit(fetch.call_args.args[0])
+        self.assertEqual((url.netloc, url.path), ('scholar.google.com', '/scholar'))
+        self.assertEqual(parse_qs(url.query), {'hl': ['en'], 'q': [query], 'as_ylo': ['2000'],
+                                              'as_yhi': ['2020'], 'as_vis': ['1'], 'as_sdt': ['1,33'],
+                                              'scisbd': ['1'], 'start': ['10']})
+
+
 class TestOrganizationLookup(unittest.TestCase):
     def test_id_lookup_uses_the_organization_heading_and_one_request(self):
         from scholarly import scholarly
