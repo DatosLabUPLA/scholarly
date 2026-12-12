@@ -4,8 +4,7 @@
 name: Python package (with methods that need proxy)
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -14,12 +13,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: [3.8]
+        python-version: ['3.11']
 
     steps:
       - uses: actions/checkout@v3
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v3
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
@@ -33,6 +32,7 @@ jobs:
         id: unittests
         continue-on-error: true
         env:
+          SCHOLARLY_RUN_LIVE_TESTS: '1'
           CONNECTION_METHOD: ${{ secrets.CONNECTION_METHOD }}
           PASSWORD: ${{ secrets.PASSWORD }}
           PORT: ${{ secrets.PORT }}

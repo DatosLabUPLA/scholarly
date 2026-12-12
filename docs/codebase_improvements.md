@@ -1,0 +1,86 @@
+# Codebase improvement plan
+
+This document summarizes high-impact opportunities to improve maintainability, reliability, and release quality for `scholarly`.
+
+## 1) Packaging metadata
+
+Package metadata, runtime requirements and the `tor` extra now live in
+`pyproject.toml`. `setup.py` is a compatibility shim and `requirements.txt`
+installs the project with Tor support. The Alpha classifier is retained while
+the live integrations remain dependent on upstream behavior.
+
+---
+
+## 2) Offline and live tests
+
+The default discovery run executes deterministic regressions and skips the live
+suites. Set `SCHOLARLY_RUN_LIVE_TESTS=1` to run network integration tests. CI runs
+offline checks on the OS matrix, schedules live Scholar checks separately, and
+offers a manually triggered workflow for configured proxies.
+
+---
+
+## 3) Navigation and proxy diagnostics
+
+Navigator handles expected HTTP, timeout, browser and proxy-exhaustion errors.
+One request budget covers both routes. `MaxTriesExceededException` reports the
+URL without credentials or query parameters, final proxy mode, HTTP status,
+failure category and total attempts. Mocked sessions exercise the shared budget,
+retry paths and unexpected errors.
+
+---
+
+## 4) API typing and static analysis
+
+Organization results have a `TypedDict` and public annotations cover proxy
+configuration, exports and search return types. The advisory mypy job checks
+data types, the cache and the CourtListener and OpenAlex adapters. Expand its
+coverage incrementally as annotations are added to the remaining modules.
+
+---
+
+## 5) Contributor guide
+
+The [contributor guide](../.github/CONTRIBUTING.md) lists default local checks,
+the live opt-in, credentials by integration and proxy diagnostic fields.
+
+---
+
+## Quick wins already applied in this branch
+
+- Replaced two identity assertions (`assertIs(..., 0)`) with value assertions (`assertEqual(..., 0)`) in tests.
+- Fixed a typo in a test docstring (`fiile` -> `file`).
+
+These are small quality improvements that reduce brittle test style and clean up minor docs noise.
+
+## Next implementation round
+
+The fork has integrated upstream `develop` and added offline regressions for proxy routing, request limits, free-proxy exhaustion, and publication result deduplication. Search annotations, BibTeX 1 and 2 compatibility, and Selenium 4 startup are covered in the same suite. Run `python -m unittest -v test_regressions` after installing the package. Keep each fix or feature in its own commit with a regression test at its public entry point.
+
+BibTeX export from author profiles now fetches supplemental data only during export and uses profile metadata when the citation link is missing. Offline tests cover both BibTeX versions. [Upstream #557](https://github.com/scholarly-python-package/scholarly/pull/557)
+
+Browser cookie transfer now preserves domain, path, secure and expiry attributes. Offline tests cover both transfer directions, exclude unrelated domains, and verify that HTTPX proxy routing stays unchanged. [Upstream #581](https://github.com/scholarly-python-package/scholarly/pull/581)
+
+An empty single-publication search returns `None`. Missing citations and related-article links return empty iterators without requesting unavailable pages.
+
+CSV exports preserve UTF-8 and row separators on Windows. Both exporters raise filesystem errors to the caller and return their data after a successful write.
+
+BibTeX export includes an explicit DOI from existing metadata or a DOI resolver link. The DOI lookup uses only the available publication data. [Upstream #499](https://github.com/scholarly-python-package/scholarly/issues/499)
+
+Use `scholarly.fill(publication, sections=['no_abstract'])` to omit the abstract field. When the publication is already filled, this removes the field locally. [Upstream #539](https://github.com/scholarly-python-package/scholarly/issues/539)
+
+Publications expose `author_id` in source byline order, with an empty string for an unlinked author. IDs come from links already present in search results or author profile pages. Use `scholarly.search_author_id()` for an explicit profile lookup. [Upstream #538](https://github.com/scholarly-python-package/scholarly/issues/538)
+
+Publication search iterators expose `reported_total` as Scholar's first available result count and `observed_count` as the number of records yielded so far. `total_results` keeps its initial-page behavior. Reading the counters does not fetch more pages. [Upstream #524](https://github.com/scholarly-python-package/scholarly/issues/524)
+
+Enable the process-local search cache with `scholarly.set_cache(ttl=300, max_entries=128)`. It is off by default and retains successful, nonempty search pages in memory for the configured seconds. Use `scholarly.clear_cache()` to force fresh results or `scholarly.set_cache()` to disable caching. Changing proxy settings clears the cache. [Upstream #518](https://github.com/scholarly-python-package/scholarly/issues/518)
+
+`scholarly.search_org_by_id()` reads the name from the organization directory heading. The live checks returned HTTP 429. The directory URL and heading selector are documented in [a study of Scholar organization pages](https://revistas.utp.ac.pa/index.php/id-tecnologico/article/download/1807/html?inline=1), and the parser is covered by offline fixtures. [Upstream #588](https://github.com/scholarly-python-package/scholarly/issues/588)
+
+`scholarly.search_pubs(..., provider='serpapi')` opts into the SerpAPI Google Scholar JSON endpoint with `SERPAPI_API_KEY`. Search fields, pagination, empty results and API errors are covered with offline responses. The provider applies only to publication searches. [Upstream #425](https://github.com/scholarly-python-package/scholarly/issues/425)
+
+`scholarly.search_case_law()` searches U.S. opinion clusters using the [CourtListener REST API](https://wiki.free.law/c/courtlistener/help/api/rest/v4/search) with `COURTLISTENER_API_TOKEN`. The live unauthenticated request returned HTTP 401. Offline cases cover the documented metadata, pagination and HTTP failures. The search returns a link to each available decision. [Upstream #505](https://github.com/scholarly-python-package/scholarly/issues/505)
+
+`scholarly.search_pubs_by_affiliation()` filters OpenAlex works by institution and country using the affiliations on each work. It checks the returned authorships before yielding a match. It does not use a Scholar profile affiliation to classify a paper. [OpenAlex authorships](https://help.openalex.org/data/authorships/) · [Upstream #514](https://github.com/scholarly-python-package/scholarly/issues/514)
+
+The quickstart documents Scholar's quoted queries, author operator and supported search options. An offline fixture verifies the generated URL and parses a saved result. [Upstream #199](https://github.com/scholarly-python-package/scholarly/issues/199) · [Upstream #406](https://github.com/scholarly-python-package/scholarly/issues/406)

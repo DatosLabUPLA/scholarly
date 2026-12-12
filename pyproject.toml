@@ -1,6 +1,58 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "scholarly"
+version = "1.7.11"
+description = "Simple access to Google Scholar authors and citations"
+readme = "README.md"
+license = {text = "Unlicense"}
+authors = [
+    {name = "Steven A. Cholewiak", email = "steven@cholewiak.com"},
+    {name = "Panos Ipeirotis", email = "panos@stern.nyu.edu"},
+    {name = "Victor Silva", email = "vsilva@ualberta.ca"},
+    {name = "Arun Kannawadi", email = "arunkannawadi@astro.princeton.edu"},
+]
+keywords = ["Google Scholar", "academics", "citations"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "arrow",
+    "beautifulsoup4",
+    "bibtexparser>=1.4,<3",
+    "deprecated",
+    "fake-useragent",
+    "free-proxy>=1.1.0",
+    "httpx[socks]>=0.28.1",
+    "python-dotenv",
+    "requests[socks]",
+    "selenium>=4.6,<5",
+    "sphinx_rtd_theme",
+    "typing_extensions",
+]
+
+[project.optional-dependencies]
+tor = ["stem"]
+
+[project.urls]
+Homepage = "https://github.com/scholarly-python-package/scholarly"
+
+[tool.setuptools.packages.find]
+include = ["scholarly", "scholarly.*"]
+namespaces = false
+
+[tool.mypy]
+files = ["scholarly/data_types.py", "scholarly/_search_cache.py", "scholarly/_courtlistener.py", "scholarly/_openalex.py"]
+follow_imports = "silent"
+ignore_missing_imports = true
 
 [tool.codespell]
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file

@@ -8,10 +8,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
-      - name: Set up Python 3.8
-        uses: actions/setup-python@v3
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
         with:
-          python-version: 3.8
+          python-version: '3.11'
       - name: Lint with flake8
         run: |
           pip3 install -r requirements-dev.txt
@@ -20,3 +20,14 @@ jobs:
           # Do not stop the build, but indicate room for improvement.
           # exit-zero treats all errors as warnings.
           flake8 . --exit-zero --ignore= --select=
+
+  typing:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-python@v3
+        with:
+          python-version: '3.13'
+      - run: python -m pip install mypy
+      - run: python -m mypy

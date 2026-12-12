@@ -94,6 +94,11 @@ Search for an author by name and return a generator of Author objects.
 Search for an author by the id visible in the url of an Authors profile.
 ########################################################################
 
+The author profile's ``affiliation`` is the full text shown by Scholar. When
+part of that text explicitly links to a Scholar organization directory, the
+profile also exposes the link's ``organization`` ID and ``organization_name``
+without requesting the directory page.
+
 .. code:: python
 
     >>> author = scholarly.search_author_id('Smr99uEAAAAJ')
@@ -108,10 +113,26 @@ Search for an author by the id visible in the url of an Authors profile.
      'scholar_id': 'Smr99uEAAAAJ',
      'source': 'AUTHOR_PROFILE_PAGE'}
 
+``search_org_by_id``
+^^^^^^^^^^^^^^^^^^^^
+
+Pass a Scholar organization ID as an integer or decimal string to read the name
+from the organization's directory page. The method returns ``None`` when the
+page has no organization heading. It does not infer a name from author profiles.
+
+.. code:: python
+
+    >>> name = scholarly.search_org_by_id('4836318610601440500')
+
 ``search_author_by_organization``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Search for authors by organization ID.
 ########################################################################
+
+``search_org(name)`` returns the explicit organization matches on the results
+page. If there are no matches, ``search_org(name, fromauthor=True)`` can check
+the first author's profile for a linked organization. It marks that result with
+``fromauthor=True`` because the organization comes from the author's profile.
 
 .. code:: python
 
@@ -193,6 +214,91 @@ Search for articles/publications and return generator of Publication objects.
 Please note that the ``author_id`` array is positionally matching with
 the ``author`` array. You can use the ``author_id`` to get further
 details about the author using the ``search_author_id`` method.
+
+Search terms, filters and ordering
+''''''''''''''''''''''''''''''''''
+
+Google Scholar supports ``author:"d knuth"`` for an author and quotation
+marks around a title or phrase. Use both in the query string to combine them.
+See `Google Scholar Search Help <https://scholar.google.com/intl/en/scholar/help.html>`_.
+
+.. code:: python
+
+    query = 'author:"d knuth" "sorting and searching"'
+    results = scholarly.search_pubs(query, year_low=2000, year_high=2020,
+                                    patents=False, citations=False,
+                                    sort_by='date', start_index=10)
+    first = next(results, None)
+
+``year_low`` and ``year_high`` set the publication-year range. Both are
+optional. ``patents=False`` excludes patents and ``citations=False`` excludes
+citation-only entries. These booleans default to ``True``. ``sort_by`` defaults
+to ``'relevance'``. With ``sort_by='date'``, ``include_last_year`` can be
+``'abstracts'`` (the default) or ``'everything'``. ``start_index`` is a zero-based
+offset and defaults to ``0``.
+
+The direct provider encodes the query and these options as ``q``, ``as_ylo``,
+``as_yhi``, ``as_sdt``, ``as_vis``, ``scisbd`` and ``start`` on ``/scholar``.
+The example's URL and parsing are covered by a saved HTML fixture. For a
+query built with Scholar's Advanced Search form, pass its ``/scholar?...``
+path and query string to ``search_pubs_custom_url()``.
+
+To search through SerpAPI, set ``SERPAPI_API_KEY`` in your environment and
+select the provider for that query. Installing an extra package is unnecessary.
+
+.. code:: python
+
+    >>> results = scholarly.search_pubs('graph neural networks', year_low=2024, provider='serpapi')
+    >>> publication = next(results, None)
+
+The default provider is direct Google Scholar search. With SerpAPI, the first
+page is requested when creating the iterator, and later pages are requested as
+you consume it. Requests may count toward your SerpAPI quota. Authentication,
+quota, and transport errors are raised without falling back to direct search.
+
+SerpAPI returns search-result metadata. Its excerpt is stored in ``snippet``.
+BibTeX export uses the available metadata locally, and ``fill`` does not enrich
+these records. Following cited-by and related-article links still uses the
+direct Scholar methods. See the `Google Scholar API documentation
+<https://serpapi.com/google-scholar-api>`_ for the provider's response fields.
+
+``search_pubs_by_affiliation``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Search OpenAlex works using an institution attached to the work's authorships.
+Pass an OpenAlex institution ID or URL, a two-letter country code, or both.
+When combined, the two filters can match different affiliations on the same work.
+
+.. code:: python
+
+    >>> works = scholarly.search_pubs_by_affiliation('marine biodiversity', country='CL')
+    >>> work = next(works, None)
+
+The result includes the OpenAlex ID, bibliographic metadata and institutions
+recorded on the publication. Set ``OPENALEX_API_KEY`` to read additional pages.
+See the `OpenAlex authorships guide <https://help.openalex.org/data/authorships/>`_.
+
+``search_case_law``
+^^^^^^^^^^^^^^^^^^^
+
+Search U.S. case law through CourtListener. Set ``COURTLISTENER_API_TOKEN``
+using the token from your CourtListener account.
+
+.. code:: python
+
+    >>> cases = scholarly.search_case_law('court_id:scotus AND "free speech"')
+    >>> case = next(cases, None)
+
+The iterator requests pages as you consume them. Each result contains the case
+name, CourtListener cluster ID, court, date filed, docket number, citations and
+link when available. A cluster can contain multiple opinions. Follow the link to
+read the decision. This method returns case metadata and does not download
+opinion text.
+
+See the `CourtListener search API <https://wiki.free.law/c/courtlistener/help/api/rest/v4/search>`_
+and `Free Law Project usage terms <https://free.law/membership/allowed-api-usage/>`_.
+Request limits and terms depend on your account. HTTP failures such as an
+invalid token or throttling raise ``RuntimeError`` while consuming results.
 
 ``fill``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

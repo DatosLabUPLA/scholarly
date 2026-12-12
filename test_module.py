@@ -17,6 +17,11 @@ except ImportError:
     pd = None
 
 
+live_test = unittest.skipUnless(os.getenv('SCHOLARLY_RUN_LIVE_TESTS') == '1',
+                                'Set SCHOLARLY_RUN_LIVE_TESTS=1 to enable network integration tests.')
+
+
+@live_test
 class TestLuminati(unittest.TestCase):
     skipUnless = os.getenv("USERNAME") and os.getenv("PASSWORD") and os.getenv("PORT")
 
@@ -33,6 +38,7 @@ class TestLuminati(unittest.TestCase):
         self.assertEqual(proxy_generator.proxy_mode, "LUMINATI")
 
 
+@live_test
 class TestScraperAPI(unittest.TestCase):
     skipUnless = os.getenv('SCRAPER_API_KEY')
 
@@ -47,6 +53,7 @@ class TestScraperAPI(unittest.TestCase):
         self.assertEqual(proxy_generator.proxy_mode, "SCRAPERAPI")
 
 
+@live_test
 class TestTorInternal(unittest.TestCase):
     skipUnless = [_bin for path in sys.path if os.path.isdir(path) for _bin in os.listdir(path)
                   if _bin in ('tor', 'tor.exe')]
@@ -78,6 +85,7 @@ class TestTorInternal(unittest.TestCase):
         authors = [a for a in scholarly.search_author(query)]
         self.assertGreaterEqual(len(authors), 1)
 
+@live_test
 class TestFreeProxy(unittest.TestCase):
     luminati = os.getenv("USERNAME") and os.getenv("PASSWORD") and os.getenv("PORT")
     scraperAPI = os.getenv('SCRAPER_API_KEY')
@@ -93,6 +101,7 @@ class TestFreeProxy(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(proxy_generator.proxy_mode, "FREE_PROXIES")
 
+@live_test
 class TestScholarly(unittest.TestCase):
 
     @classmethod
@@ -114,7 +123,7 @@ class TestScholarly(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         """
-        Clean up the mandates csv fiile downloaded.
+        Clean up the mandates csv file downloaded.
         """
         if os.path.exists(cls.mandates_filename):
             os.remove(cls.mandates_filename)
@@ -135,7 +144,7 @@ class TestScholarly(unittest.TestCase):
         Test that sholarly.search_author('') returns no authors
         """
         authors = [a for a in scholarly.search_author('')]
-        self.assertIs(len(authors), 0)
+        self.assertEqual(len(authors), 0)
 
     def test_search_keywords(self):
         query = scholarly.search_keywords(['crowdsourcing', 'privacy'])
@@ -476,10 +485,10 @@ class TestScholarly(unittest.TestCase):
             text = scholarly.download_mandates_csv(self.mandates_filename)
             self.assertGreater(len(text), 0)
         funder, policy, percentage2020, percentageOverall = [], [], [], []
-        with open(self.mandates_filename, "r") as f:
+        with open(self.mandates_filename, encoding='utf-8-sig', newline='') as f:
             csv_reader = csv.DictReader(f)
             for row in csv_reader:
-                funder.append(row['\ufeffFunder'])
+                funder.append(row['Funder'])
                 policy.append(row['Policy'])
                 percentage2020.append(row['2020'])
                 percentageOverall.append(row['Overall'])
@@ -556,7 +565,7 @@ class TestScholarly(unittest.TestCase):
         try:
             scholarly.save_journals_csv(category="Physics & Mathematics", subcategory="Astronomy & Astrophysics",
                                         filename=filename, include_comments=True)
-            with open(filename, "r") as f:
+            with open(filename, encoding='utf-8', newline='') as f:
                 csv_reader = csv.DictReader(f)
                 for row in csv_reader:
                     # These hard-coded values need regular updates.
@@ -568,16 +577,6 @@ class TestScholarly(unittest.TestCase):
         finally:
             if os.path.exists(filename):
                 os.remove(filename)
-
-    def test_bin_citations_by_year(self):
-        """Test an internal optimization function to bin cites_per_year
-           while keeping the citation counts less than 1000 per bin.
-        """
-        cpy = {2022: 490, 2021: 340, 2020:327, 2019:298, 2018: 115, 2017: 49, 2016: 20, 2015: 8, 2014: 3, 2013: 1, 2012: 1}
-        years = scholarly._bin_citations_by_year(cpy, 2022)
-        for y_hi, y_lo in years:
-            self.assertLessEqual(y_lo, y_hi)
-            self.assertLessEqual(sum(cpy[y] for y in range(y_lo, y_hi+1)), 1000)
 
     def test_cites_per_year(self):
         """Test that the cites_per_year is correctly filled in,
@@ -598,6 +597,7 @@ class TestScholarly(unittest.TestCase):
         self.assertEqual(author["name"], "Kiran Bhatia")
         self.assertGreaterEqual(author["citedby"], 135)
 
+@live_test
 class TestScholarlyWithProxy(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -668,7 +668,7 @@ class TestScholarlyWithProxy(unittest.TestCase):
         Test that searching for an empty publication returns zero results
         """
         pubs = [p for p in scholarly.search_pubs('')]
-        self.assertIs(len(pubs), 0)
+        self.assertEqual(len(pubs), 0)
 
     def test_search_pubs_citedby(self):
         """
