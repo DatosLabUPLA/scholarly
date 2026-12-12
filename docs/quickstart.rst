@@ -129,6 +129,11 @@ page has no organization heading. It does not infer a name from author profiles.
 Search for authors by organization ID.
 ########################################################################
 
+``search_org(name)`` returns the explicit organization matches on the results
+page. If there are no matches, ``search_org(name, fromauthor=True)`` can check
+the first author's profile for a linked organization. It marks that result with
+``fromauthor=True`` because the organization comes from the author's profile.
+
 .. code:: python
 
     >>> scholarly.search_org('Princeton University')

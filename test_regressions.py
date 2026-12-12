@@ -86,6 +86,51 @@ class TestOrganizationLookup(unittest.TestCase):
                     scholarly.search_org_by_id(organization_id)
         fetch.assert_not_called()
 
+    def test_name_lookup_preserves_result_shape_and_skips_invalid_links(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        page = '''<h3 class="gsc_inst_res">Missing link</h3>
+            <h3 class="gsc_inst_res"><a href="/citations?user=author42">Wrong link</a></h3>
+            <h3 class="gsc_inst_res"><a href="/citations?org=42&amp;view_op=view_org&amp;hl=en">
+            Example <b>University</b></a></h3>
+            <h3 class="gsc_inst_res"><a href="/citations?view_op=view_org&amp;org=43">
+            Example Institute</a></h3>'''
+        with patch.object(Navigator(), '_get_page', return_value=page) as fetch:
+            self.assertEqual(scholarly.search_org('Example & Partners', fromauthor=True), [
+                {'Organization': 'Example University', 'id': '42'},
+                {'Organization': 'Example Institute', 'id': '43'},
+            ])
+        fetch.assert_called_once_with(
+            'https://scholar.google.com/citations?hl=en&view_op=search_authors&mauthors=Example%20%26%20Partners')
+
+    def test_name_lookup_fallback_reads_at_most_one_profile_and_requires_an_explicit_link(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        results = '''<div class="gsc_1usr"><h3 class="gs_ai_name">
+            <a href="/citations?user=author42">Example Author</a></h3></div>
+            <div class="gsc_1usr"><h3 class="gs_ai_name">
+            <a href="/citations?user=author43">Second Author</a></h3></div>'''
+        lookup_url = 'https://scholar.google.com/citations?hl=en&view_op=search_authors&mauthors=Example'
+        profile_url = 'https://scholar.google.com/citations?hl=en&user=author42&pagesize=100'
+        with patch.object(Navigator(), '_get_page', return_value=results) as fetch:
+            self.assertEqual(scholarly.search_org('Example'), [])
+        fetch.assert_called_once_with(lookup_url)
+        with patch.object(Navigator(), '_get_page', return_value='<html></html>') as fetch:
+            self.assertEqual(scholarly.search_org('Example', fromauthor=True), [])
+        fetch.assert_called_once_with(lookup_url)
+        for affiliation, expected in (
+            ('Professor at <a href="/citations?view_op=view_org&amp;org=42">Example University</a>',
+             [{'Organization': 'Example University', 'id': '42', 'fromauthor': True}]),
+            ('Professor at Example University', []),
+        ):
+            profile = TestAuthorAffiliations._profile(affiliation)
+            with self.subTest(affiliation=affiliation), \
+                    patch.object(Navigator(), '_get_page', side_effect=[results, profile]) as fetch:
+                self.assertEqual(scholarly.search_org('Example', fromauthor=True), expected)
+                self.assertEqual(fetch.call_args_list, [call(lookup_url), call(profile_url)])
+
 
 class TestAuthorAffiliations(unittest.TestCase):
     def test_profile_exposes_explicit_organization_without_an_extra_request(self):

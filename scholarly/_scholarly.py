@@ -523,7 +523,11 @@ class _Scholarly:
 
     def search_org(self, name: str, fromauthor: bool = False) -> list:
         """
-        Search by organization name and return a list of possible disambiguations
+        Search by organization name and return a list of possible disambiguations.
+
+        With ``fromauthor=True``, if there are no institution results, check
+        the first author's profile for an explicit organization link. A result
+        from that profile includes ``fromauthor=True``.
 
         :Example::
             .. testcode::

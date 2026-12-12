@@ -12,12 +12,13 @@ from bs4 import BeautifulSoup
 import codecs
 import logging
 import random
+import re
 import time
 from requests.exceptions import Timeout
 from httpx import TimeoutException
 from selenium.webdriver.common.by import By
 from .publication_parser import _PUBLICATION_CACHE_SELECTOR, _SearchScholarIterator
-from .author_parser import AuthorParser
+from .author_parser import AuthorParser, _organization_id_from_href
 from .publication_parser import PublicationParser
 from .data_types import Author, Publication, PublicationSource, ProxyMode
 
@@ -373,26 +374,24 @@ class Navigator(object, metaclass=Singleton):
         return heading.get_text(' ', strip=True) or None
 
     def search_organization(self, url: str, fromauthor: bool) -> list:
-        """Generate instiution object from author search page.
-           if no results are found and `fromuthor` is True, then use the first author from the search
-           to get institution/organization name.
-        """
+        """Read institution results, optionally checking the first author's profile."""
         soup = self._get_soup(url)
-        rows = soup.find_all('h3', 'gsc_inst_res')
-        if rows:
-            self.logger.info("Found institution")
+        results = []
+        for link in soup.select('h3.gsc_inst_res a[href]'):
+            organization_id = _organization_id_from_href(link['href'])
+            name = link.get_text(' ', strip=True)
+            if organization_id and name:
+                results.append({'Organization': name, 'id': organization_id})
+        if results or not fromauthor:
+            return results
 
-        res = []
-        for row in rows:
-            res.append({'Organization': row.a.text, 'id': row.a['href'].split('org=', 1)[1]})
-
-        if rows == [] and fromauthor is True:
-            try:
-                auth = next(self.search_authors(url))
-                authorg = self.search_author_id(auth.id).organization
-                authorg['fromauthor'] = True
-                res.append(authorg)
-            except Exception:
-                res = []
-
-        return res
+        first_author = soup.select_one(_AUTHOR_CACHE_SELECTOR)
+        if first_author is None:
+            return []
+        author_id = re.search(r'[?&]user=([A-Za-z0-9_-]+)(?=[&#]|$)', first_author['href'])
+        if author_id is None:
+            return []
+        author = self.search_author_id(author_id.group(1))
+        if 'organization' not in author or 'organization_name' not in author:
+            return []
+        return [{'Organization': author['organization_name'], 'id': str(author['organization']), 'fromauthor': True}]
