@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "scholarly"
 version = "1.7.11"
+requires-python = ">=3.13"
 description = "Simple access to Google Scholar authors and citations"
 readme = "README.md"
-license = {text = "Unlicense"}
+license = "Unlicense"
+license-files = ["LICENSE.txt"]
 authors = [
     {name = "Steven A. Cholewiak", email = "steven@cholewiak.com"},
     {name = "Panos Ipeirotis", email = "panos@stern.nyu.edu"},
@@ -22,6 +24,7 @@ classifiers = [
     "Natural Language :: English",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
@@ -36,7 +39,6 @@ dependencies = [
     "requests[socks]",
     "selenium>=4.6,<5",
     "sphinx_rtd_theme",
-    "typing_extensions",
 ]
 
 [project.optional-dependencies]

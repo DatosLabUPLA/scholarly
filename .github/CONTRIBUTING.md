@@ -23,7 +23,9 @@ Additionally, if you are interesting in contributing to the codebase, submit a p
 
 ## Local checks
 
-Run these commands from the repository root after activating a virtual environment.
+Use the latest available patch release of Python 3.13. Create a new virtual
+environment with that interpreter when upgrading from an older Python version.
+Run these commands from the repository root after activating the environment.
 Installation needs package access. Test discovery uses saved responses and local
 fixtures, so it needs neither external network access nor proxy credentials.
 
@@ -33,6 +35,11 @@ python -m unittest discover -v
 python -m flake8
 python -m sphinx -b html docs docs/_build/html
 ```
+
+Run `python -m unittest discover -v` in separate environments with
+`bibtexparser>=1.4,<2` and `bibtexparser>=2,<3` when changing dependencies that
+affect publication parsing or export. GitHub Actions also validates both
+BibTeX versions and tests Python 3.13 on Linux, macOS and Windows.
 
 For advisory type checking, run `python -m pip install mypy` and `python -m mypy`
 in a supported Python environment. If the working directory cannot host the cache,

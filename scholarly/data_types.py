@@ -1,12 +1,5 @@
-import sys
-
 from enum import Enum
-from typing import List, Dict, Optional, Union
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:
-    from typing_extensions import TypedDict
+from typing import Dict, List, Optional, TypedDict, Union
 
 
 class PublicationSource(str, Enum):
