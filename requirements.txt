@@ -1,11 +1,1 @@
-arrow
-beautifulsoup4
-bibtexparser>=1.4,<3
-deprecated
-fake-useragent
-free-proxy>=1.1.0
-httpx[socks]>=0.28.1
-python-dotenv
-requests[socks]
-selenium>=4.6,<5
-stem
+.[tor]

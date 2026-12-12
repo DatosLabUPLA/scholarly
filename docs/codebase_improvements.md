@@ -2,22 +2,12 @@
 
 This document summarizes high-impact opportunities to improve maintainability, reliability, and release quality for `scholarly`.
 
-## 1) Modernize packaging metadata (high impact, low-medium effort)
+## 1) Packaging metadata
 
-### Current state
-- `pyproject.toml` only declares the build backend, while package metadata and dependencies are still maintained in `setup.py`.
-- `setup.py` still marks the package as `Development Status :: 3 - Alpha`.
-- Test configuration uses a legacy `test_suite` setting.
-
-### Why improve
-- Keeping metadata in a single source of truth (`pyproject.toml` under PEP 621) reduces drift between tools.
-- A modern packaging layout improves compatibility with build tooling and dependency scanners.
-
-### Recommended actions
-1. Move project metadata and dependencies from `setup.py` into `pyproject.toml` (`[project]`, `[project.optional-dependencies]`).
-2. Keep `setup.py` as a thin compatibility shim (or remove when downstream tooling allows).
-3. Add tool config blocks for formatter/linter/test runner (`[tool.pytest.ini_options]`, etc.) if adopted.
-4. Revisit package classifier maturity to match actual support expectations.
+Package metadata, runtime requirements and the `tor` extra now live in
+`pyproject.toml`. `setup.py` is a compatibility shim and `requirements.txt`
+installs the project with Tor support. The Alpha classifier is retained while
+the live integrations remain dependent on upstream behavior.
 
 ---
 
