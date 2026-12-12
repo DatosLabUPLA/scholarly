@@ -43,7 +43,7 @@ class TestSearchTyping(unittest.TestCase):
 
 
 class TestBibtexInstallation(unittest.TestCase):
-    def test_public_bibtex_round_trip(self):
+    def _export_bibtex(self, bibtex):
         from bs4 import BeautifulSoup
 
         from scholarly import scholarly
@@ -61,15 +61,43 @@ class TestBibtexInstallation(unittest.TestCase):
         citation = BeautifulSoup(
             '<a href="https://example.org/citation.bib">BibTeX</a>', 'html.parser'
         )
-        bibtex = '@article{example, title={Sample Article}, year={2026}}'
         navigator = Navigator()
         with patch.object(navigator, '_get_soup', return_value=citation), \
                 patch.object(navigator, '_get_page', return_value=bibtex):
-            result = scholarly.bibtex(publication)
+            return scholarly.bibtex(publication)
 
+    def test_public_bibtex_round_trip(self):
+        result = self._export_bibtex('@article{example, title={Sample Article}, year={2026}}')
         self.assertIn('@article{example,', result)
         self.assertIn('title = {Sample Article}', result)
         self.assertIn('url = {https://example.org/article}', result)
+
+    def test_export_resolves_string_macros_and_preserves_literal_hashes(self):
+        result = self._export_bibtex('''
+            @string{org = "Instituto"}
+            @string{department = ORG # " de " # {Datos}}
+            @article{older, title={Earlier entry}}
+            @article{example, Title = department # " {I#D}", month = JAN,
+                     author = {Pérez, Ana}, note = {jan}, year = 2026}
+        ''')
+        self.assertEqual(result, '''@article{example,
+ author = {Pérez, Ana},
+ month = {January},
+ note = {jan},
+ pub_year = {2026},
+ title = {Instituto de Datos {I#D}},
+ url = {https://example.org/article}
+}
+''')
+
+    def test_response_without_entries_has_a_clear_error(self):
+        with self.assertRaisesRegex(ValueError, 'no entries'):
+            self._export_bibtex('<html>Unexpected response</html>')
+
+    def test_export_preserves_v1_multiline_and_duplicate_field_rules(self):
+        result = self._export_bibtex('@article{example, title={First\n  Line}, TITLE={Ignored}}')
+        self.assertIn('title = {First\nLine}', result)
+        self.assertNotIn('Ignored', result)
 
 
 class TestSearchResults(unittest.TestCase):

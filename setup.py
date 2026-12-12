@@ -26,7 +26,7 @@ setuptools.setup(
         'Topic :: Software Development :: Libraries :: Python Modules'],
     install_requires=['arrow',
                       'beautifulsoup4',
-                      'bibtexparser~=1.0',
+                      'bibtexparser>=1.4,<3',
                       'deprecated',
                       'fake_useragent',
                       'free-proxy>=1.1.0',
