@@ -94,6 +94,11 @@ Search for an author by name and return a generator of Author objects.
 Search for an author by the id visible in the url of an Authors profile.
 ########################################################################
 
+The author profile's ``affiliation`` is the full text shown by Scholar. When
+part of that text explicitly links to a Scholar organization directory, the
+profile also exposes the link's ``organization`` ID and ``organization_name``
+without requesting the directory page.
+
 .. code:: python
 
     >>> author = scholarly.search_author_id('Smr99uEAAAAJ')

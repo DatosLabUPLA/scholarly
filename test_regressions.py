@@ -87,6 +87,49 @@ class TestOrganizationLookup(unittest.TestCase):
         fetch.assert_not_called()
 
 
+class TestAuthorAffiliations(unittest.TestCase):
+    def test_profile_exposes_explicit_organization_without_an_extra_request(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for host in ('', 'https://scholar.google.com.tr'):
+            page = self._profile(f'Professor, <a href="{host}/citations?org=42&amp;hl=en&amp;view_op=view_org&amp;oi=io">'
+                                 'Example <b>University</b></a>, Emeritus')
+            with self.subTest(host=host), patch.object(Navigator(), '_get_page', return_value=page) as fetch:
+                author = scholarly.search_author_id('author42')
+                self.assertEqual(author['affiliation'], 'Professor, Example University, Emeritus')
+                self.assertEqual(author['organization'], 42)
+                self.assertEqual(author['organization_name'], 'Example University')
+                self.assertEqual(fetch.call_count, 1)
+
+    def test_profile_keeps_affiliation_text_without_inferring_an_organization(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for affiliation, expected in (
+            ('Example University', 'Example University'),
+            ('<a href="https://example.org/citations?view_op=view_org&amp;org=42">Faculty</a>', 'Faculty'),
+            ('<a href="/citations?view_op=view_org&amp;org=42&amp;org=43">Faculty</a>', 'Faculty'),
+            ('<a href="/citations?view_op=view_org&amp;org=42a">Faculty</a>', 'Faculty'),
+            ('<a href="/citations?org=42">Faculty</a>', 'Faculty'),
+            (None, None),
+        ):
+            with self.subTest(affiliation=affiliation), \
+                    patch.object(Navigator(), '_get_page', return_value=self._profile(affiliation)) as fetch:
+                author = scholarly.search_author_id('author42')
+                self.assertEqual(author.get('affiliation'), expected)
+                self.assertNotIn('organization', author)
+                self.assertNotIn('organization_name', author)
+                self.assertEqual(fetch.call_count, 1)
+
+    @staticmethod
+    def _profile(affiliation):
+        affiliation_html = f'<div class="gsc_prf_il">{affiliation}</div>' if affiliation is not None else ''
+        return ('<link rel="canonical" href="/citations?user=author42">'
+                '<div id="gsc_prf_in">Example Author</div>' + affiliation_html
+                + '<div id="gsc_prf_ivh" class="gsc_prf_il">Verified email at example.edu</div>')
+
+
 class TestBibtexInstallation(unittest.TestCase):
     def _export_bibtex(self, bibtex):
         from bs4 import BeautifulSoup

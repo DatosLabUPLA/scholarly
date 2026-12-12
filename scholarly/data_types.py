@@ -237,7 +237,8 @@ class Author(TypedDict, total=False):
     :param scholar_id: The id of the author on Google Scholar
     :param name: The name of the author
     :param affiliation: The affiliation of the author
-    :param organization: A unique ID of the organization (source: AUTHOR_PROFILE_PAGE)
+    :param organization: A unique ID from an organization link in the profile, when available
+    :param organization_name: The label of that organization link, when available
     :param email_domain: The email domain of the author (source: SEARCH_AUTHOR_SNIPPETS, AUTHOR_PROFILE_PAGE)
     :param url_picture: The URL for the picture of the author
     :param homepage: URL of the homepage of the author
@@ -262,6 +263,7 @@ class Author(TypedDict, total=False):
     name: str
     affiliation: str
     organization: int
+    organization_name: str
     email_domain: str
     url_picture: str
     homepage: str
