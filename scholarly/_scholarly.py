@@ -542,6 +542,16 @@ class _Scholarly:
         url = _AUTHSEARCH.format(requests.utils.quote(name))
         return self.__nav.search_organization(url, fromauthor)
 
+    def search_org_by_id(self, organization_id: Union[int, str]) -> Optional[str]:
+        """Return the name shown on a Scholar organization page, if present.
+
+        Accepts an integer or the decimal string returned by ``search_org``.
+        Raises ``ValueError`` for invalid IDs and propagates request failures.
+        """
+        if not isinstance(organization_id, (int, str)) or not re.fullmatch(r'[0-9]+', str(organization_id)):
+            raise ValueError('organization_id must contain only decimal digits.')
+        return self.__nav.get_organization_name(_ORGSEARCH.format(organization_id))
+
     def search_author_by_organization(self, organization_id: int) -> Generator[Author, None, None]:
         """
         Search for authors in an organization and return a generator of Authors

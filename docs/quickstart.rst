@@ -108,6 +108,17 @@ Search for an author by the id visible in the url of an Authors profile.
      'scholar_id': 'Smr99uEAAAAJ',
      'source': 'AUTHOR_PROFILE_PAGE'}
 
+``search_org_by_id``
+^^^^^^^^^^^^^^^^^^^^
+
+Pass a Scholar organization ID as an integer or decimal string to read the name
+from the organization's directory page. The method returns ``None`` when the
+page has no organization heading. It does not infer a name from author profiles.
+
+.. code:: python
+
+    >>> name = scholarly.search_org_by_id('4836318610601440500')
+
 ``search_author_by_organization``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Search for authors by organization ID.

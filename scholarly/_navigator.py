@@ -362,6 +362,16 @@ class Navigator(object, metaclass=Singleton):
             res = author_parser.fill(res, sections=['basics'], sortby=sortby, publication_limit=publication_limit)
         return res
 
+    def get_organization_name(self, url: str) -> Optional[str]:
+        soup = self._get_soup(url)
+        heading = soup.select_one('h2.gsc_authors_header')
+        if heading is None:
+            return None
+        for link in heading.find_all('a'):
+            if link.get_text(' ', strip=True).casefold() == 'learn more':
+                link.decompose()
+        return heading.get_text(' ', strip=True) or None
+
     def search_organization(self, url: str, fromauthor: bool) -> list:
         """Generate instiution object from author search page.
            if no results are found and `fromuthor` is True, then use the first author from the search

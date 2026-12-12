@@ -49,6 +49,44 @@ class TestSearchTyping(unittest.TestCase):
                     self.assertEqual(list(method(argument)), [])
 
 
+class TestOrganizationLookup(unittest.TestCase):
+    def test_id_lookup_uses_the_organization_heading_and_one_request(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        page = '''<h2 class="gsc_authors_header">Universidad <b>Técnica</b>
+            <a href="/intl/en/scholar/citations.html">Learn more</a></h2>
+            <div class="gsc_1usr"><div class="gs_ai_aff">Department of Science</div></div>'''
+        url = 'https://scholar.google.com/citations?view_op=view_org&hl=en&org=4736061867397421563'
+        for organization_id in (4736061867397421563, '4736061867397421563'):
+            with self.subTest(organization_id=organization_id):
+                with patch.object(Navigator(), '_get_page', return_value=page) as fetch:
+                    self.assertEqual(scholarly.search_org_by_id(organization_id), 'Universidad Técnica')
+                fetch.assert_called_once_with(url)
+
+    def test_id_lookup_returns_none_without_an_organization_heading(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        pages = ('<title>Google Scholar</title><h2>Researchers</h2>',
+                 '<h2 class="gsc_authors_header"><a href="/help">Learn more</a></h2>',
+                 '<div class="gs_ai_aff">Example University</div>')
+        for page in pages:
+            with self.subTest(page=page), patch.object(Navigator(), '_get_page', return_value=page) as fetch:
+                self.assertIsNone(scholarly.search_org_by_id(42))
+                self.assertEqual(fetch.call_count, 1)
+
+    def test_id_lookup_rejects_non_decimal_ids_before_requesting_a_page(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        with patch.object(Navigator(), '_get_page') as fetch:
+            for organization_id in ('', '42&hl=fr', -1, True, '４２', 4.2):
+                with self.subTest(organization_id=organization_id), self.assertRaises(ValueError):
+                    scholarly.search_org_by_id(organization_id)
+        fetch.assert_not_called()
+
+
 class TestBibtexInstallation(unittest.TestCase):
     def _export_bibtex(self, bibtex):
         from bs4 import BeautifulSoup
