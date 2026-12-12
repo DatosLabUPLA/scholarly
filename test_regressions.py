@@ -211,9 +211,22 @@ class TestSearchResults(unittest.TestCase):
         with patch.object(Navigator(), '_get_page', return_value=html):
             results = scholarly.search_pubs('article')
             titles = [publication['bib']['title'] for publication in results]
+            first = scholarly.search_single_pub('article')
 
         self.assertEqual(titles, ['First Article', 'Second Article'])
         self.assertEqual(results.total_results, 2)
+        self.assertEqual(first['bib']['title'], 'First Article')
+
+    def test_search_single_pub_returns_none_for_an_empty_results_page(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        html = '<div id="gs_res_ccl_mid">No results found</div>'
+        for filled in (False, True):
+            with self.subTest(filled=filled):
+                with patch.object(Navigator(), '_get_page', return_value=html) as get_page:
+                    self.assertIsNone(scholarly.search_single_pub('unmatched title', filled=filled))
+                get_page.assert_called_once()
 
 
 class TestRequestAttempts(unittest.TestCase):

@@ -170,13 +170,14 @@ class _Scholarly:
         url = self._construct_url(_CITEDBYSEARCH.format(str(publication_id)), **kwargs)
         return self.__nav.search_publications(url)
 
-    def search_single_pub(self, pub_title: str, filled: bool = False)->PublicationParser:
+    def search_single_pub(self, pub_title: str, filled: bool = False) -> Optional[Publication]:
         """Search by scholar query and return a single Publication container object
 
         :param pub_title: Title of the publication to search
         :type pub_title: string
         :param filled: Whether the application should be filled with additional information
         :type filled: bool
+        :returns: the first publication, or None when the search has no results
         """
         url = _PUBSEARCH.format(requests.utils.quote(pub_title))
         return self.__nav.search_publication(url, filled)

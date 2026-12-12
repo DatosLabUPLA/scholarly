@@ -2,7 +2,7 @@ from __future__ import absolute_import
 from __future__ import division
 from __future__ import print_function
 from __future__ import unicode_literals
-from typing import Generator
+from typing import Generator, Optional
 from ._proxy_generator import ProxyGenerator, MaxTriesExceededException, DOSException
 
 from bs4 import BeautifulSoup
@@ -17,7 +17,7 @@ from selenium.webdriver.common.by import By
 from .publication_parser import _SearchScholarIterator
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser
-from .data_types import Author, PublicationSource, ProxyMode
+from .data_types import Author, Publication, PublicationSource, ProxyMode
 
 
 class Singleton(type):
@@ -277,19 +277,21 @@ class Navigator(object, metaclass=Singleton):
                 break
 
     def search_publication(self, url: str,
-                           filled: bool = False) -> PublicationParser:
+                           filled: bool = False) -> Optional[Publication]:
         """Search by scholar query and return a single Publication object
 
         :param url: the url to be searched at
         :type url: str
         :param filled: Whether publication should be filled, defaults to False
         :type filled: bool, optional
-        :returns: a publication object
-        :rtype: {Publication}
+        :returns: the first publication, or None when the page has no results
         """
         soup = self._get_soup(url)
+        row = soup.find('div', class_='gs_or')
+        if row is None:
+            return None
         publication_parser = PublicationParser(self)
-        pub = publication_parser.get_publication(soup.find_all('div', 'gs_or')[0], PublicationSource.PUBLICATION_SEARCH_SNIPPET)
+        pub = publication_parser.get_publication(row, PublicationSource.PUBLICATION_SEARCH_SNIPPET)
         if filled:
             pub = publication_parser.fill(pub)
         return pub
