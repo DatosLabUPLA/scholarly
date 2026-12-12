@@ -233,6 +233,79 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         pass
 
 
+class TestSeleniumDrivers(unittest.TestCase):
+    def setUp(self):
+        from scholarly import ProxyGenerator
+
+        self.proxy = ProxyGenerator()
+        self.addCleanup(self.proxy._close_session)
+
+    def test_chrome_uses_service_for_an_explicit_driver_and_passes_proxy_in_options(self):
+        from selenium import webdriver
+
+        http_session = self.proxy.get_session()
+        with patch.object(self.proxy, '_check_proxy', return_value=True):
+            self.assertTrue(self.proxy.SingleProxy('http://localhost:8080', 'http://[::1]:8443'))
+        self.assertTrue(http_session.is_closed)
+        http_session = self.proxy.get_session()
+        with patch('shutil.which', return_value='path/to/chromedriver'), \
+                patch.object(webdriver, 'Chrome', autospec=True) as chrome:
+            self.assertIs(self.proxy._get_chrome_webdriver(), chrome.return_value)
+
+        kwargs = chrome.call_args.kwargs
+        self.assertEqual(kwargs['service'].path, 'path/to/chromedriver')
+        self.assertEqual(kwargs['options'].to_capabilities()['proxy'], {
+            'proxyType': 'manual', 'httpProxy': 'localhost:8080', 'sslProxy': '[::1]:8443',
+        })
+        chrome.return_value.get.assert_called_once_with('https://scholar.google.com')
+        self.assertIs(self.proxy.get_session(), http_session)
+        self.assertFalse(http_session.is_closed)
+
+    def test_firefox_can_delegate_driver_discovery_and_use_a_socks_proxy(self):
+        from selenium import webdriver
+
+        with patch.object(self.proxy, '_check_proxy', return_value=True):
+            self.assertTrue(self.proxy.SingleProxy('socks5://127.0.0.1:9050'))
+        with patch('shutil.which', return_value=None), \
+                patch.object(webdriver, 'Firefox', autospec=True) as firefox:
+            self.assertIs(self.proxy._get_firefox_webdriver(), firefox.return_value)
+
+        kwargs = firefox.call_args.kwargs
+        self.assertIsNone(kwargs.get('service'))
+        self.assertEqual(kwargs['options'].to_capabilities()['proxy'], {
+            'proxyType': 'manual', 'socksProxy': '127.0.0.1:9050', 'socksVersion': 5,
+        })
+
+    def test_browser_rejects_authenticated_proxy_without_launching(self):
+        from selenium import webdriver
+        from selenium.common.exceptions import WebDriverException
+
+        with patch.object(self.proxy, '_check_proxy', return_value=True):
+            self.assertTrue(self.proxy.SingleProxy('http://user:secret@localhost:8080'))
+        session = self.proxy.get_session()
+        with patch.object(webdriver, 'Firefox', autospec=True) as firefox:
+            with self.assertRaisesRegex(WebDriverException, 'proxy authentication') as error:
+                self.proxy._get_firefox_webdriver()
+
+        self.assertNotIn('secret', str(error.exception))
+        firefox.assert_not_called()
+        self.assertIs(self.proxy.get_session(), session)
+        self.assertFalse(session.is_closed)
+
+    def test_unproxied_fallback_keeps_browser_options_direct(self):
+        from selenium import webdriver
+        from selenium.common.exceptions import WebDriverException
+
+        with patch('shutil.which', return_value=None), \
+                patch.object(webdriver, 'Firefox', side_effect=WebDriverException), \
+                patch.object(webdriver, 'Chrome', autospec=True) as chrome:
+            self.assertIs(self.proxy._get_webdriver(), chrome.return_value)
+
+        kwargs = chrome.call_args.kwargs
+        self.assertIsNone(kwargs['service'])
+        self.assertNotIn('proxy', kwargs['options'].to_capabilities())
+
+
 class TestProxyTransport(unittest.TestCase):
     def setUp(self):
         from scholarly import ProxyGenerator

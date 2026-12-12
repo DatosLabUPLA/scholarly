@@ -3,6 +3,7 @@ from fp.errors import FreeProxyException
 from fp.fp import FreeProxy
 import random
 import logging
+import shutil
 import time
 import requests
 import httpx
@@ -10,10 +11,12 @@ import tempfile
 import urllib3
 
 from selenium import webdriver
+from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.webdriver.support.wait import WebDriverWait, TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.common.exceptions import WebDriverException, UnexpectedAlertPresentException
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
+from selenium.webdriver.firefox.service import Service as FirefoxService
 from urllib.parse import urlparse
 from contextlib import contextmanager
 from deprecated import deprecated
@@ -351,33 +354,41 @@ class ProxyGenerator(object):
                 self.logger.debug("Cannot open Chrome: %s", err)
                 self.logger.info("Neither Chrome nor Firefox/Geckodriver found in PATH")
 
-    def _get_chrome_webdriver(self):
-        if self._proxy_works:
-            webdriver.DesiredCapabilities.CHROME['proxy'] = {
-                "httpProxy": self._proxies['http://'],
-                "sslProxy": self._proxies['https://'],
-                "proxyType": "MANUAL"
-            }
+    def _configure_webdriver_proxy(self, options):
+        if not self._proxy_works:
+            return
+        http = urlparse(self._proxies['http://'])
+        https = urlparse(self._proxies['https://'])
+        if any(endpoint.username is not None for endpoint in (http, https)):
+            raise WebDriverException('Selenium does not support proxy authentication in browser capabilities.')
 
+        settings = {'proxyType': 'manual'}
+        if http.scheme == https.scheme == 'http':
+            settings.update(httpProxy=http.netloc, sslProxy=https.netloc)
+        elif http == https and http.scheme == 'socks5':
+            settings.update(socksProxy=http.netloc, socksVersion=5)
+        else:
+            raise WebDriverException('The configured proxy routes cannot be represented in Selenium capabilities.')
+        options.set_capability('proxy', settings)
+
+    def _get_chrome_webdriver(self):
         options = webdriver.ChromeOptions()
         options.add_argument('--headless')
-        self._webdriver = webdriver.Chrome('chromedriver', options=options)
+        self._configure_webdriver_proxy(options)
+        driver_path = shutil.which('chromedriver')
+        service = ChromeService(executable_path=driver_path) if driver_path else None
+        self._webdriver = webdriver.Chrome(options=options, service=service)
         self._webdriver.get("https://scholar.google.com")  # Need to pre-load to set cookies later
 
         return self._webdriver
 
     def _get_firefox_webdriver(self):
-        if self._proxy_works:
-            # Redirect webdriver through proxy
-            webdriver.DesiredCapabilities.FIREFOX['proxy'] = {
-                "httpProxy": self._proxies['http://'],
-                "sslProxy": self._proxies['https://'],
-                "proxyType": "MANUAL",
-            }
-
         options = FirefoxOptions()
         options.add_argument('--headless')
-        self._webdriver = webdriver.Firefox(options=options)
+        self._configure_webdriver_proxy(options)
+        driver_path = shutil.which('geckodriver')
+        service = FirefoxService(executable_path=driver_path) if driver_path else None
+        self._webdriver = webdriver.Firefox(options=options, service=service)
         self._webdriver.get("https://scholar.google.com")  # Need to pre-load to set cookies later
 
         # It might make sense to (pre)set cookies as well, e.g., to set a GSP ID.
