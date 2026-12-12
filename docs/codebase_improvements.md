@@ -20,21 +20,13 @@ offers a manually triggered workflow for configured proxies.
 
 ---
 
-## 3) Tighten exception boundaries and diagnostics around proxy/navigation (high impact, medium effort)
+## 3) Navigation and proxy diagnostics
 
-### Current state
-- Navigation/proxy code contains many broad `except Exception` handlers.
-- Retries are spread across navigator and proxy layers with mixed logging detail.
-
-### Why improve
-- Broad exception handling can hide root causes.
-- Harder to reason about retry policy and failure modes across multiple connection paths.
-
-### Recommended actions
-1. Replace generic catches with specific exception classes where feasible (`requests`, `httpx`, Selenium, parsing errors).
-2. Standardize retry policy in one place (max attempts, backoff, timeout growth).
-3. Return/raise structured errors that preserve context (request URL, proxy mode, status code).
-4. Add focused unit tests for retry/fallback paths with mocked sessions.
+Navigator handles expected HTTP, timeout, browser and proxy-exhaustion errors.
+One request budget covers both routes. `MaxTriesExceededException` reports the
+URL without credentials or query parameters, final proxy mode, HTTP status,
+failure category and total attempts. Mocked sessions exercise the shared budget,
+retry paths and unexpected errors.
 
 ---
 

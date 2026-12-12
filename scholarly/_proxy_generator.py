@@ -1,4 +1,4 @@
-from typing import Callable
+from typing import Callable, Optional
 from http.cookiejar import Cookie
 from fp.errors import FreeProxyException
 from fp.fp import FreeProxy
@@ -43,7 +43,17 @@ class DOSException(Exception):
 
 
 class MaxTriesExceededException(Exception):
-    """Maximum number of tries by scholarly reached"""
+    """Request or proxy candidates were exhausted."""
+
+    def __init__(self, *args: object, url: Optional[str] = None, attempts: Optional[int] = None,
+                 proxy_mode: Optional[ProxyMode] = None, status_code: Optional[int] = None,
+                 failure: Optional[str] = None):
+        super().__init__(*args)
+        self.url = url
+        self.attempts = attempts
+        self.proxy_mode = proxy_mode
+        self.status_code = status_code
+        self.failure = failure
 
 
 class ProxyGenerator(object):
@@ -342,17 +352,17 @@ class ProxyGenerator(object):
             try:
                 _ = self._webdriver.current_url
                 return self._webdriver
-            except Exception as e:
-                self.logger.debug(e)
+            except WebDriverException as error:
+                self.logger.debug("Could not reuse webdriver (%s).", type(error).__name__)
 
         try:
             return self._get_firefox_webdriver()
-        except Exception as err:
-            self.logger.debug("Cannot open Firefox/Geckodriver: %s", err)
+        except (WebDriverException, OSError) as error:
+            self.logger.debug("Cannot open Firefox/Geckodriver (%s).", type(error).__name__)
             try:
                 return self._get_chrome_webdriver()
-            except Exception as err:
-                self.logger.debug("Cannot open Chrome: %s", err)
+            except (WebDriverException, OSError) as error:
+                self.logger.debug("Cannot open Chrome (%s).", type(error).__name__)
                 self.logger.info("Neither Chrome nor Firefox/Geckodriver found in PATH")
 
     def _configure_webdriver_proxy(self, options):
@@ -455,6 +465,8 @@ class ProxyGenerator(object):
     def _handle_captcha2(self, url):
         destination = urlparse(url)
         driver = self._get_webdriver()
+        if driver is None:
+            raise WebDriverException('No supported browser is available.')
         self._copy_cookies_to_browser(driver, destination)
         driver.get(url)
 
@@ -476,13 +488,9 @@ class ProxyGenerator(object):
             except DOSException as e:
                 self.logger.info("Google thinks we are DOSing the captcha.")
                 raise e
-            except (WebDriverException) as e:
+            except WebDriverException:
                 self.logger.info("Browser seems to be dysfunctional - closed by user?")
-                raise e
-            except Exception as e:
-                # TODO: This exception handler should eventually be removed when
-                # we know the "typical" (non-error) exceptions that can occur.
-                self.logger.info(f"Unhandled {type(e).__name__} while waiting for captcha completion: {e.args}")
+                raise
         else:
             raise TimeoutException(f"Could not solve captcha in time (within {timeout} s).")
         self.logger.info(f"Solved captcha in less than {cur} seconds.")

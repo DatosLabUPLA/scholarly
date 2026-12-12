@@ -1359,6 +1359,39 @@ class TestRequestAttempts(unittest.TestCase):
         self.session.get.assert_not_called()
         self.secondary_session.get.assert_not_called()
 
+    def test_exhaustion_reports_status_route_and_total_attempts_without_query_secrets(self):
+        from scholarly import MaxTriesExceededException
+        from scholarly.data_types import ProxyMode
+
+        self.navigator._set_retries(2)
+        self.primary.proxy_mode = ProxyMode.SINGLEPROXY
+        self.secondary_session.get.return_value = Mock(status_code=404, text='Not found')
+        self.session.get.return_value = Mock(status_code=429, text='Rate limited')
+        with self.assertRaises(MaxTriesExceededException) as error:
+            self.navigator._get_page('https://example.invalid/citations?user=private')
+
+        self.assertEqual(error.exception.url, 'https://example.invalid/citations')
+        self.assertEqual(error.exception.attempts, 2)
+        self.assertEqual(error.exception.proxy_mode, ProxyMode.SINGLEPROXY)
+        self.assertEqual(error.exception.status_code, 429)
+        self.assertNotIn('private', str(error.exception))
+
+    def test_network_errors_keep_safe_context_and_code_errors_propagate(self):
+        from httpx import ConnectError
+        from scholarly import MaxTriesExceededException
+
+        url = 'https://name:private@example.invalid/scholar'
+        self.session.get.side_effect = ConnectError('sensitive proxy URL')
+        with self.assertRaises(MaxTriesExceededException) as error:
+            self.navigator._get_page(url)
+        self.assertEqual(error.exception.url, 'https://example.invalid/scholar')
+        self.assertEqual(error.exception.failure, 'ConnectError')
+        self.assertIsNone(error.exception.status_code)
+
+        self.session.get.side_effect = TypeError('unexpected code error')
+        with self.assertRaisesRegex(TypeError, 'unexpected code error'):
+            self.navigator._get_page(url)
+
 
 class _ProxyHandler(BaseHTTPRequestHandler):
     def do_GET(self):

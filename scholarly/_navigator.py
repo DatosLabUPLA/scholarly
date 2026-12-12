@@ -14,8 +14,10 @@ import logging
 import random
 import re
 import time
-from requests.exceptions import Timeout
-from httpx import TimeoutException
+from urllib.parse import urlsplit
+from requests.exceptions import RequestException, Timeout
+from httpx import RequestError, TimeoutException
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 from .publication_parser import _PUBLICATION_CACHE_SELECTOR, _SearchScholarIterator
 from .author_parser import AuthorParser, _organization_id_from_href
@@ -24,6 +26,11 @@ from .data_types import Author, Publication, PublicationSource, ProxyMode
 
 
 _AUTHOR_CACHE_SELECTOR = 'div.gsc_1usr h3[class*="name"] a[href]'
+
+
+def _diagnostic_url(url: str) -> str:
+    parts = urlsplit(url)
+    return parts._replace(netloc=parts.netloc.rsplit('@', 1)[-1], query='', fragment='').geturl()
 
 
 class Singleton(type):
@@ -105,7 +112,8 @@ class Navigator(object, metaclass=Singleton):
         return self._session2
 
 
-    def _get_page(self, pagerequest: str, premium: bool = False, *, remaining=None) -> str:
+    def _get_page(self, pagerequest: str, premium: bool = False, *,
+                  remaining: Optional[int] = None, attempts: int = 0) -> str:
         """Return the data from a webpage
 
         :param pagerequest: the page url
@@ -116,7 +124,7 @@ class Navigator(object, metaclass=Singleton):
         :rtype: {str}
         :raises: MaxTriesExceededException, DOSException
         """
-        self.logger.info("Getting %s", pagerequest)
+        self.logger.info("Getting %s", _diagnostic_url(pagerequest))
         if remaining is None:
             remaining = self._max_retries
         tries = 0
@@ -130,23 +138,28 @@ class Navigator(object, metaclass=Singleton):
             premium = True
         base_timeout = 60 if pm.proxy_mode is ProxyMode.SCRAPERAPI else self._TIMEOUT
         timeout = base_timeout
+        status_code = None
+        failure = None
         # Keep one attempt for the primary proxy when the request starts on the secondary.
         reserved = 1 if not premium and remaining > 1 else 0
         while remaining > reserved:
             remaining -= 1
             tries += 1
+            attempts += 1
             can_retry = remaining > reserved
+            status_code = None
+            failure = None
             try:
                 w = random.uniform(1,2)
                 time.sleep(w)
                 resp = session.get(pagerequest, timeout=timeout)
-                if premium is False:  # premium methods may contain sensitive information
-                    self.logger.debug("Session proxy config is {}".format(pm._proxies))
+                status_code = resp.status_code
 
                 has_captcha = self._requests_has_captcha(resp.text)
 
                 if resp.status_code == 200 and not has_captcha:
                     return resp.text
+                failure = 'captcha' if has_captcha else 'http_status'
                 redirected = resp.status_code == 302 and resp.has_redirect_location and not has_captcha
                 if redirected:
                     self.logger.debug("Got a redirect.")
@@ -186,6 +199,7 @@ class Navigator(object, metaclass=Singleton):
                                     Retrying...""", resp.status_code)
 
             except DOSException:
+                failure = 'DOSException'
                 if can_retry and not pm.has_proxy():
                     self.logger.info("No other connections possible.")
                     w = random.uniform(60, 2*60)
@@ -193,31 +207,31 @@ class Navigator(object, metaclass=Singleton):
                     time.sleep(w)
                     continue
             except (Timeout, TimeoutException) as e:
-                err = "Timeout Exception %s while fetching page: %s" % (type(e).__name__, e.args)
-                self.logger.info(err)
+                failure = type(e).__name__
+                self.logger.info("Timeout while fetching page (%s).", failure)
                 if can_retry and timeout < 3 * base_timeout:
                     self.logger.info("Increasing timeout and retrying within same session.")
                     timeout += base_timeout
                     continue
                 self.logger.info("Giving up this session.")
-            except Exception as e:
-                err = "Exception %s while fetching page: %s" % (type(e).__name__, e.args)
-                self.logger.info(err)
-                self.logger.info("Retrying with a new session.")
+            except (RequestException, RequestError, WebDriverException) as e:
+                failure = type(e).__name__
+                self.logger.info("Request failed (%s).", failure)
 
             if not can_retry:
                 break
             try:
                 session, timeout = pm.get_next_proxy(num_tries = tries, old_timeout = timeout, old_proxy=pm._proxies.get('http', None))
-            except Exception:
-                self.logger.info("No other secondary connections possible. "
-                                 "Using the primary proxy for all requests.")
+            except MaxTriesExceededException:
+                self.logger.info("No more proxy candidates for this route.")
                 break
 
         # If secondary proxy does not work, try again primary proxy.
         if not premium and remaining:
-            return self._get_page(pagerequest, True, remaining=remaining)
-        raise MaxTriesExceededException("Cannot Fetch from Google Scholar.")
+            return self._get_page(pagerequest, True, remaining=remaining, attempts=attempts)
+        raise MaxTriesExceededException("Cannot Fetch from Google Scholar.", url=_diagnostic_url(pagerequest),
+                                        attempts=attempts, proxy_mode=pm.proxy_mode, status_code=status_code,
+                                        failure=failure)
 
 
     def _set_retries(self, num_retries: int) -> None:
@@ -284,10 +298,9 @@ class Navigator(object, metaclass=Singleton):
         res = BeautifulSoup(html, 'html.parser')
         if cache is not None and cached_html is None and self._can_cache_search_page(res, selector):
             cache.store(key, html)
-        try:
-            self.publib = res.find('div', id='gs_res_glb').get('data-sva')
-        except Exception:
-            pass
+        library = res.find('div', id='gs_res_glb')
+        if library is not None:
+            self.publib = library.get('data-sva')
         return res
 
     def search_authors(self, url: str) -> Generator[Author, None, None]:
