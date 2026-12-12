@@ -564,7 +564,7 @@ class _Scholarly:
                 else:
                     text = text.replace(f"{name},", f"{name},{policy},{cached},")
         try:
-            with open(filename, 'w') as f:
+            with open(filename, 'w', encoding='utf-8', newline='') as f:
                 f.write(text)
         except IOError:
             self.logger.error("Error writing mandates as %s", filename)
@@ -673,7 +673,7 @@ class _Scholarly:
         """
         journals = self.get_journals(category, subcategory, include_comments)
         try:
-            with open(filename, 'w') as f:
+            with open(filename, 'w', encoding='utf-8', newline='') as f:
                 csv_writer = csv.writer(f)
                 header = ['Publication', 'h5-index', 'h5-median'] + ['Comment']*include_comments
                 csv_writer.writerow(header)

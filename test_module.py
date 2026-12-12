@@ -476,10 +476,10 @@ class TestScholarly(unittest.TestCase):
             text = scholarly.download_mandates_csv(self.mandates_filename)
             self.assertGreater(len(text), 0)
         funder, policy, percentage2020, percentageOverall = [], [], [], []
-        with open(self.mandates_filename, "r") as f:
+        with open(self.mandates_filename, encoding='utf-8-sig', newline='') as f:
             csv_reader = csv.DictReader(f)
             for row in csv_reader:
-                funder.append(row['\ufeffFunder'])
+                funder.append(row['Funder'])
                 policy.append(row['Policy'])
                 percentage2020.append(row['2020'])
                 percentageOverall.append(row['Overall'])
@@ -556,7 +556,7 @@ class TestScholarly(unittest.TestCase):
         try:
             scholarly.save_journals_csv(category="Physics & Mathematics", subcategory="Astronomy & Astrophysics",
                                         filename=filename, include_comments=True)
-            with open(filename, "r") as f:
+            with open(filename, encoding='utf-8', newline='') as f:
                 csv_reader = csv.DictReader(f)
                 for row in csv_reader:
                     # These hard-coded values need regular updates.

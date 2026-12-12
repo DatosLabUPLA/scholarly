@@ -1,6 +1,9 @@
+import csv
 import unittest
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 from time import time
 from typing import Generator, Optional, get_type_hints
@@ -309,6 +312,40 @@ class TestPublicationLinks(unittest.TestCase):
                     self.assertEqual(urls[1:], ['https://scholar.google.com/scholar?q=related:x:scholar.google.com/'])
                 else:
                     self.assertEqual(len(urls), 1)
+
+
+class TestCsvExports(unittest.TestCase):
+    def test_mandates_preserve_utf8_bom_unicode_and_downloaded_line_endings(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        contents = '\ufeffFunder,Overall\r\nFundación 東京,95%\r\n'
+        with TemporaryDirectory() as directory:
+            destination = Path(directory) / 'mandates.csv'
+            with patch.object(Navigator(), '_get_page', return_value=contents):
+                result = scholarly.download_mandates_csv(destination, include_links=False)
+
+            self.assertEqual(result, contents)
+            self.assertEqual(destination.read_bytes(), contents.encode('utf-8'))
+            with destination.open(encoding='utf-8-sig', newline='') as source:
+                self.assertEqual(list(csv.DictReader(source)), [{'Funder': 'Fundación 東京', 'Overall': '95%'}])
+
+    def test_journals_keep_single_crlf_separators_and_quoted_multiline_fields(self):
+        from scholarly import scholarly
+
+        journals = {1: {'name': 'Revista 東京', 'h5_index': 12, 'h5_median': 15, 'comment': 'Área, sección\nLínea 2'}}
+        with TemporaryDirectory() as directory:
+            destination = Path(directory) / 'journals.csv'
+            with patch.object(scholarly, 'get_journals', return_value=journals):
+                result = scholarly.save_journals_csv(destination, include_comments=True)
+
+            self.assertIs(result, journals)
+            expected = 'Publication,h5-index,h5-median,Comment\r\nRevista 東京,12,15,"Área, sección\nLínea 2"\r\n'
+            self.assertEqual(destination.read_bytes(), expected.encode('utf-8'))
+            with destination.open(encoding='utf-8', newline='') as source:
+                self.assertEqual(list(csv.DictReader(source)), [{
+                    'Publication': 'Revista 東京', 'h5-index': '12', 'h5-median': '15', 'Comment': 'Área, sección\nLínea 2',
+                }])
 
 
 class TestRequestAttempts(unittest.TestCase):
