@@ -1,7 +1,45 @@
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from typing import Generator, Optional, get_type_hints
 from unittest.mock import Mock, call, patch
+
+
+class TestSearchTyping(unittest.TestCase):
+    def test_year_filters_are_optional_and_still_build_the_same_query(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        for method in (scholarly.search_pubs, scholarly._construct_url):
+            hints = get_type_hints(method)
+            self.assertEqual(hints['year_low'], Optional[int])
+            self.assertEqual(hints['year_high'], Optional[int])
+
+        with patch.object(Navigator(), 'search_publications') as search:
+            scholarly.search_pubs('testing', year_low=None, year_high=2026)
+        url = search.call_args.args[0]
+        self.assertIn('as_yhi=2026', url)
+        self.assertNotIn('as_ylo=', url)
+
+    def test_author_search_methods_return_generators(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import Author
+
+        navigator = Navigator()
+        searches = (
+            (navigator.search_authors, '/citations?user=example'),
+            (scholarly.search_author, 'Example'),
+            (scholarly.search_author_custom_url, '/citations?user=example'),
+            (scholarly.search_author_by_organization, 42),
+            (scholarly.search_keyword, 'testing'),
+            (scholarly.search_keywords, ['testing', 'typing']),
+        )
+        with patch.object(navigator, '_get_page', return_value='<html></html>'):
+            for method, argument in searches:
+                with self.subTest(method=method.__name__):
+                    self.assertEqual(get_type_hints(method)['return'], Generator[Author, None, None])
+                    self.assertEqual(list(method(argument)), [])
 
 
 class TestBibtexInstallation(unittest.TestCase):

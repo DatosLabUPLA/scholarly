@@ -7,7 +7,7 @@ import csv
 import pprint
 import datetime
 import re
-from typing import Dict, List, Union
+from typing import Dict, Generator, List, Optional, Union
 from ._navigator import Navigator
 from ._proxy_generator import ProxyGenerator
 from dotenv import find_dotenv, load_dotenv
@@ -90,8 +90,8 @@ class _Scholarly:
 
     def search_pubs(self,
                     query: str, patents: bool = True,
-                    citations: bool = True, year_low: int = None,
-                    year_high: int = None, sort_by: str = "relevance",
+                    citations: bool = True, year_low: Optional[int] = None,
+                    year_high: Optional[int] = None, sort_by: str = "relevance",
                     include_last_year: str = "abstracts",
                     start_index: int = 0)->_SearchScholarIterator:
         """Searches by query and returns a generator of Publication objects
@@ -181,7 +181,7 @@ class _Scholarly:
         url = _PUBSEARCH.format(requests.utils.quote(pub_title))
         return self.__nav.search_publication(url, filled)
 
-    def search_author(self, name: str):
+    def search_author(self, name: str) -> Generator[Author, None, None]:
         """Search by author name and return a generator of Author objects
 
         :Example::
@@ -348,7 +348,7 @@ class _Scholarly:
         """
         return self.__nav.search_author_id(id, filled, sortby, publication_limit)
 
-    def search_keyword(self, keyword: str):
+    def search_keyword(self, keyword: str) -> Generator[Author, None, None]:
         """Search by keyword and return a generator of Author objects
 
         :param keyword: keyword to be searched
@@ -383,7 +383,7 @@ class _Scholarly:
         url = _KEYWORDSEARCH.format(requests.utils.quote(reg_keyword))
         return self.__nav.search_authors(url)
 
-    def search_keywords(self, keywords: List[str]):
+    def search_keywords(self, keywords: List[str]) -> Generator[Author, None, None]:
         """Search by keywords and return a generator of Author objects
 
         :param keywords: a list of keywords to be searched
@@ -433,7 +433,7 @@ class _Scholarly:
         """
         return self.__nav.search_publications(url)
 
-    def search_author_custom_url(self, url: str)->Author:
+    def search_author_custom_url(self, url: str) -> Generator[Author, None, None]:
         """Search by custom URL and return a generator of Author objects
         URL should be of the form '/citation?q=...'
 
@@ -516,7 +516,7 @@ class _Scholarly:
         url = _AUTHSEARCH.format(requests.utils.quote(name))
         return self.__nav.search_organization(url, fromauthor)
 
-    def search_author_by_organization(self, organization_id: int):
+    def search_author_by_organization(self, organization_id: int) -> Generator[Author, None, None]:
         """
         Search for authors in an organization and return a generator of Authors
 
@@ -569,8 +569,8 @@ class _Scholarly:
 
     # TODO: Make it a public method in v1.6
     def _construct_url(self, baseurl: str, patents: bool = True,
-                       citations: bool = True, year_low: int = None,
-                       year_high: int = None, sort_by: str = "relevance",
+                       citations: bool = True, year_low: Optional[int] = None,
+                       year_high: Optional[int] = None, sort_by: str = "relevance",
                        include_last_year: str = "abstracts",
                        start_index: int = 0)-> str:
         """Construct URL from requested parameters."""
