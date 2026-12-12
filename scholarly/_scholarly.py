@@ -7,13 +7,18 @@ import csv
 import pprint
 import datetime
 import re
-from typing import Dict, List, Union
+from typing import Dict, Generator, Iterator, List, Optional, Union
+from ._courtlistener import _search_case_law
 from ._navigator import Navigator
+from ._openalex import _search_affiliations
 from ._proxy_generator import ProxyGenerator
+from ._serpapi import _SearchSerpApiIterator
 from dotenv import find_dotenv, load_dotenv
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser, _SearchScholarIterator
-from .data_types import Author, AuthorSource, CitesPerYear, Journal, Publication, PublicationSource
+from .data_types import (
+    AffiliatedWork, Author, AuthorSource, CaseLawResult, CitesPerYear, Journal, OrganizationResult, Publication, PublicationSource,
+)
 
 _AUTHSEARCH = '/citations?hl=en&view_op=search_authors&mauthors={0}'
 _KEYWORDSEARCH = '/citations?hl=en&view_op=search_authors&mauthors=label:{0}'
@@ -42,16 +47,16 @@ class _Scholarly:
         return self._journal_categories
 
     def set_retries(self, num_retries: int)->None:
-        """Sets the number of retries in case of errors
+        """Sets the maximum number of attempts to fetch a page.
 
-        :param num_retries: the number of retries
+        :param num_retries: includes the initial attempt and any proxy fallback
         :type num_retries: int
         """
 
         return self.__nav._set_retries(num_retries)
 
-    def use_proxy(self, proxy_generator: ProxyGenerator,
-                  secondary_proxy_generator: ProxyGenerator = None) -> None:
+    def use_proxy(self, proxy_generator: Optional[ProxyGenerator],
+                  secondary_proxy_generator: Optional[ProxyGenerator] = None) -> None:
         """Select which proxy method to use.
 
         See the available ProxyGenerator methods.
@@ -78,22 +83,37 @@ class _Scholarly:
         self.__nav.use_proxy(proxy_generator, secondary_proxy_generator)
 
 
-    def set_logger(self, enable: bool):
+    def set_logger(self, enable: bool) -> None:
         """Enable or disable the logger for google scholar.
         Enabled by default
         """
         self.__nav.set_logger(enable)
 
-    def set_timeout(self, timeout: int):
+    def set_timeout(self, timeout: int) -> None:
         """Set timeout period in seconds for scholarly"""
         self.__nav.set_timeout(timeout)
 
+    def set_cache(self, ttl: Optional[float] = None, max_entries: int = 128) -> None:
+        """Configure the process-local cache for publication and author searches.
+
+        Use a positive TTL in seconds to cache result pages, or None to disable
+        the cache. Changing the settings discards any previously cached pages.
+        Empty or blocked pages are fetched again on the next search. When the
+        cache reaches max_entries, it evicts the least recently used page.
+        """
+        self.__nav.set_cache(ttl, max_entries)
+
+    def clear_cache(self) -> None:
+        """Discard cached search pages while retaining the cache settings."""
+        self.__nav.clear_cache()
+
     def search_pubs(self,
                     query: str, patents: bool = True,
-                    citations: bool = True, year_low: int = None,
-                    year_high: int = None, sort_by: str = "relevance",
+                    citations: bool = True, year_low: Optional[int] = None,
+                    year_high: Optional[int] = None, sort_by: str = "relevance",
                     include_last_year: str = "abstracts",
-                    start_index: int = 0)->_SearchScholarIterator:
+                    start_index: int = 0, *, provider: str = 'scholar'
+                    ) -> Union[_SearchScholarIterator, _SearchSerpApiIterator]:
         """Searches by query and returns a generator of Publication objects
 
         :param query: terms to be searched
@@ -112,8 +132,14 @@ class _Scholarly:
         :type include_last_year: string, optional
         :param start_index: starting index of list of publications, defaults to 0
         :type start_index: int, optional
+        :param provider: ``scholar`` for direct search or ``serpapi`` with ``SERPAPI_API_KEY`` set
         :returns: Generator of Publication objects
         :rtype: Iterator[:class:`Publication`]
+
+        ``reported_total`` is the first result count shown by Google Scholar, or
+        ``None`` if no count has been found. ``observed_count`` records how many
+        publications the iterator has yielded. Neither fetches more results.
+        ``total_results`` retains the count or fallback from the initial page.
 
         :Example::
 
@@ -154,12 +180,57 @@ class _Scholarly:
              'url_scholarbib': '/scholar?q=info:K8ZpoI6hZNoJ:scholar.google.com/&output=cite&scirp=0&hl=en'}
 
         """
+        if provider == 'serpapi':
+            api_key = os.environ.get('SERPAPI_API_KEY', '').strip()
+            if not api_key:
+                raise ValueError('Set SERPAPI_API_KEY to use the serpapi provider.')
+            params = {'engine': 'google_scholar', 'q': query, 'hl': 'en', 'start': max(0, start_index),
+                      'as_vis': int(not citations), 'as_sdt': 7 if patents else 0}
+            if year_low is not None:
+                params['as_ylo'] = year_low
+            if year_high is not None:
+                params['as_yhi'] = year_high
+            if sort_by == 'date':
+                scopes = {'abstracts': 1, 'everything': 2}
+                if include_last_year not in scopes:
+                    raise ValueError("include_last_year must be 'abstracts' or 'everything'.")
+                params['scisbd'] = scopes[include_last_year]
+            elif sort_by != 'relevance':
+                raise ValueError("sort_by must be 'relevance' or 'date'.")
+            return _SearchSerpApiIterator(api_key, params)
+        if provider != 'scholar':
+            raise ValueError("provider must be 'scholar' or 'serpapi'.")
+
         url = self._construct_url(_PUBSEARCH.format(requests.utils.quote(query)), patents=patents,
                                   citations=citations, year_low=year_low, year_high=year_high,
                                   sort_by=sort_by, include_last_year=include_last_year, start_index=start_index)
         return self.__nav.search_publications(url)
 
-    def search_citedby(self, publication_id: Union[int, str], **kwargs):
+    def search_pubs_by_affiliation(self, query: str = '', *, institution_id: Optional[str] = None,
+                                   country: Optional[str] = None) -> Iterator[AffiliatedWork]:
+        """Search OpenAlex works by the institution or country of a work's authorships.
+
+        Use an OpenAlex institution ID or URL, a two-letter country code, or
+        both. When combined, the conditions can match different authorships
+        of the same work. Set ``OPENALEX_API_KEY`` to read beyond the first page.
+        """
+        return _search_affiliations(query, institution_id, country, os.environ.get('OPENALEX_API_KEY', '').strip())
+
+    def search_case_law(self, query: str) -> Iterator[CaseLawResult]:
+        """Search U.S. case law using a CourtListener search query.
+
+        Set ``COURTLISTENER_API_TOKEN`` before calling this method. Each result
+        describes a case that may group several opinions. HTTP and response
+        errors are raised when consuming the iterator.
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError('query must be a non-empty string.')
+        token = os.environ.get('COURTLISTENER_API_TOKEN', '').strip()
+        if not token:
+            raise ValueError('Set COURTLISTENER_API_TOKEN to search CourtListener.')
+        return _search_case_law(query.strip(), token)
+
+    def search_citedby(self, publication_id: Union[int, str], **kwargs) -> _SearchScholarIterator:
         """Searches by Google Scholar publication id and returns a generator of Publication objects.
 
         :param publication_id: Google Scholar publication id
@@ -170,18 +241,19 @@ class _Scholarly:
         url = self._construct_url(_CITEDBYSEARCH.format(str(publication_id)), **kwargs)
         return self.__nav.search_publications(url)
 
-    def search_single_pub(self, pub_title: str, filled: bool = False)->PublicationParser:
+    def search_single_pub(self, pub_title: str, filled: bool = False) -> Optional[Publication]:
         """Search by scholar query and return a single Publication container object
 
         :param pub_title: Title of the publication to search
         :type pub_title: string
         :param filled: Whether the application should be filled with additional information
         :type filled: bool
+        :returns: the first publication, or None when the search has no results
         """
         url = _PUBSEARCH.format(requests.utils.quote(pub_title))
         return self.__nav.search_publication(url, filled)
 
-    def search_author(self, name: str):
+    def search_author(self, name: str) -> Generator[Author, None, None]:
         """Search by author name and return a generator of Author objects
 
         :Example::
@@ -208,7 +280,8 @@ class _Scholarly:
         url = _AUTHSEARCH.format(requests.utils.quote(name))
         return self.__nav.search_authors(url)
 
-    def fill(self, object: dict, sections=[], sortby: str = "citedby", publication_limit: int = 0) -> Author or Publication:
+    def fill(self, object: Union[Author, Publication], sections: List[str] = [],
+             sortby: str = "citedby", publication_limit: int = 0) -> Union[Author, Publication]:
         """Fills the object according to its type.
         If the container type is Author it will fill the additional author fields
         If it is Publication it will fill it accordingly.
@@ -216,6 +289,7 @@ class _Scholarly:
         :param object: the Author or Publication object that needs to get filled
         :type object: Author or Publication
         :param sections: the sections that the user wants filled for an Author object. This can be: ['basics', 'indices', 'counts', 'coauthors', 'publications', 'public_access']
+                         For Publication objects, include 'no_abstract' to omit the abstract field.
         :type sections: list
         :param sortby: if the object is an author, select the order of the citations in the author page. Either by 'citedby' or 'year'. Defaults to 'citedby'.
         :type sortby: string
@@ -235,12 +309,14 @@ class _Scholarly:
                 raise ValueError("Incorrect input")
         elif object['container_type'] == "Publication":
             publication_parser = PublicationParser(self.__nav)
-            object = publication_parser.fill(object)
+            object = publication_parser.fill(object, include_abstract='no_abstract' not in (sections or ()))
         return object
 
-    def bibtex(self, object: Publication)->str:
+    def bibtex(self, object: Publication) -> Optional[str]:
         """Returns a bibtex entry for a publication that has either Scholar source
         or citation source
+
+        Include a DOI when the metadata or an available DOI resolver link supplies one.
 
         :param object: The Publication object for the bibtex exportation
         :type object: Publication
@@ -271,9 +347,9 @@ class _Scholarly:
 
         return years
 
-    def citedby(self, object: Publication)->_SearchScholarIterator:
+    def citedby(self, object: Publication) -> Optional[Iterator[Publication]]:
         """Searches Google Scholar for other articles that cite this Publication
-        and returns a Publication generator.
+        and returns an iterator that is empty when there are no citations.
 
         :param object: The Publication object for the bibtex exportation
         :type object: Publication
@@ -283,7 +359,8 @@ class _Scholarly:
             self.logger.warning("Object not supported for bibtex exportation")
             return
 
-        if object["num_citations"] <= 1000:
+        citation_count = object.get('num_citations')
+        if citation_count is None or citation_count <= 1000 or object['source'] == PublicationSource.SERPAPI_SEARCH_RESULT:
             return PublicationParser(self.__nav).citedby(object)
 
         self.logger.debug("Since the paper titled %s has %d citations (>1000), "
@@ -309,14 +386,14 @@ class _Scholarly:
 
     def _citedby_long(self, object: Publication, years):
         # Extract cites_id. Note: There could be multiple ones, separated by commas.
-        m = re.search("cites=[\d+,]*", object["citedby_url"])
+        m = re.search(r"cites=[\d+,]*", object["citedby_url"])
         pub_id = m.group()[6:]
         for y_hi, y_lo in years:
             sub_citations = self.search_citedby(publication_id=pub_id, year_low=y_lo, year_high=y_hi)
-            if sub_citations.total_results and (sub_citations.total_results > 1000):
+            if sub_citations.reported_total is not None and sub_citations.reported_total > 1000:
                 self.logger.warn("The paper titled %s has %d citations in the year %d. "
                                  "Due to the limitation in Google Scholar, fetching only 1000 results "
-                                 "from that year.", object["bib"]["title"], sub_citations.total_results, y_lo)
+                                 "from that year.", object["bib"]["title"], sub_citations.reported_total, y_lo)
             yield from sub_citations
 
     def search_author_id(self, id: str, filled: bool = False, sortby: str = "citedby", publication_limit: int = 0)->Author:
@@ -348,7 +425,7 @@ class _Scholarly:
         """
         return self.__nav.search_author_id(id, filled, sortby, publication_limit)
 
-    def search_keyword(self, keyword: str):
+    def search_keyword(self, keyword: str) -> Generator[Author, None, None]:
         """Search by keyword and return a generator of Author objects
 
         :param keyword: keyword to be searched
@@ -383,7 +460,7 @@ class _Scholarly:
         url = _KEYWORDSEARCH.format(requests.utils.quote(reg_keyword))
         return self.__nav.search_authors(url)
 
-    def search_keywords(self, keywords: List[str]):
+    def search_keywords(self, keywords: List[str]) -> Generator[Author, None, None]:
         """Search by keywords and return a generator of Author objects
 
         :param keywords: a list of keywords to be searched
@@ -428,12 +505,12 @@ class _Scholarly:
         parameters in the Advanced Search dialog box and then use the URL here
         to programmatically fetch the results.
 
-        :param url: custom url to seach for the publication
+        :param url: custom url to search for the publication
         :type url: string
         """
         return self.__nav.search_publications(url)
 
-    def search_author_custom_url(self, url: str)->Author:
+    def search_author_custom_url(self, url: str) -> Generator[Author, None, None]:
         """Search by custom URL and return a generator of Author objects
         URL should be of the form '/citation?q=...'
 
@@ -442,25 +519,28 @@ class _Scholarly:
         """
         return self.__nav.search_authors(url)
 
-    def get_related_articles(self, object: Publication)->_SearchScholarIterator:
+    def get_related_articles(self, object: Publication) -> Optional[Iterator[Publication]]:
         """
         Search google scholar for related articles to a specific publication.
 
         :param object: Publication object used to get the related articles
         :type object: Publication
+        :returns: an iterator that is empty when the publication has no related-articles link
         """
         if object['container_type'] != 'Publication':
             self.logger.warning("Not a publication object")
             return
 
-        if object['source'] == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
-            if 'url_related_articles' not in object.keys():
-                object = self.fill(object)
-            return self.__nav.search_publications(object['url_related_articles'])
-        elif object['source'] == PublicationSource.PUBLICATION_SEARCH_SNIPPET:
-            return self.__nav.search_publications(object['url_related_articles'])
+        source = object['source']
+        if source not in (PublicationSource.AUTHOR_PUBLICATION_ENTRY, PublicationSource.PUBLICATION_SEARCH_SNIPPET,
+                          PublicationSource.SERPAPI_SEARCH_RESULT):
+            return
+        url = object.get('url_related_articles')
+        if not url and source == PublicationSource.AUTHOR_PUBLICATION_ENTRY and not object.get('filled'):
+            url = self.fill(object).get('url_related_articles')
+        return self.__nav.search_publications(url) if url else iter(())
 
-    def pprint(self, object: Author or Publication)->None:
+    def pprint(self, object: Union[Author, Publication]) -> None:
         """Pretty print an Author or Publication container object
 
         :param object: Publication or Author container object
@@ -495,9 +575,13 @@ class _Scholarly:
         del to_print['container_type']
         print(pprint.pformat(to_print).encode("utf-8"))
 
-    def search_org(self, name: str, fromauthor: bool = False) -> list:
+    def search_org(self, name: str, fromauthor: bool = False) -> List[OrganizationResult]:
         """
-        Search by organization name and return a list of possible disambiguations
+        Search by organization name and return a list of possible disambiguations.
+
+        With ``fromauthor=True``, if there are no institution results, check
+        the first author's profile for an explicit organization link. A result
+        from that profile includes ``fromauthor=True``.
 
         :Example::
             .. testcode::
@@ -516,7 +600,17 @@ class _Scholarly:
         url = _AUTHSEARCH.format(requests.utils.quote(name))
         return self.__nav.search_organization(url, fromauthor)
 
-    def search_author_by_organization(self, organization_id: int):
+    def search_org_by_id(self, organization_id: Union[int, str]) -> Optional[str]:
+        """Return the name shown on a Scholar organization page, if present.
+
+        Accepts an integer or the decimal string returned by ``search_org``.
+        Raises ``ValueError`` for invalid IDs and propagates request failures.
+        """
+        if not isinstance(organization_id, (int, str)) or not re.fullmatch(r'[0-9]+', str(organization_id)):
+            raise ValueError('organization_id must contain only decimal digits.')
+        return self.__nav.get_organization_name(_ORGSEARCH.format(organization_id))
+
+    def search_author_by_organization(self, organization_id: int) -> Generator[Author, None, None]:
         """
         Search for authors in an organization and return a generator of Authors
 
@@ -533,10 +627,13 @@ class _Scholarly:
         url = _ORGSEARCH.format(organization_id)
         return self.__nav.search_authors(url)
 
-    def download_mandates_csv(self, filename: str, overwrite: bool = False,
-                              include_links: bool =True):
+    def download_mandates_csv(self, filename: Union[str, os.PathLike], overwrite: bool = False,
+                              include_links: bool = True) -> str:
         """
         Download the CSV file of the current mandates.
+
+        :returns: the exported text after the file has been written
+        :raises OSError: the file could not be written
         """
         if (not overwrite) and os.path.exists(filename):
             raise ValueError(f"{filename} already exists. Either provide a "
@@ -559,18 +656,14 @@ class _Scholarly:
                     text = text.replace(f'"{name}",', f'"{name}",{policy},{cached},')
                 else:
                     text = text.replace(f"{name},", f"{name},{policy},{cached},")
-        try:
-            with open(filename, 'w') as f:
-                f.write(text)
-        except IOError:
-            self.logger.error("Error writing mandates as %s", filename)
-        finally:
-            return text
+        with open(filename, 'w', encoding='utf-8', newline='') as f:
+            f.write(text)
+        return text
 
     # TODO: Make it a public method in v1.6
     def _construct_url(self, baseurl: str, patents: bool = True,
-                       citations: bool = True, year_low: int = None,
-                       year_high: int = None, sort_by: str = "relevance",
+                       citations: bool = True, year_low: Optional[int] = None,
+                       year_high: Optional[int] = None, sort_by: str = "relevance",
                        include_last_year: str = "abstracts",
                        start_index: int = 0)-> str:
         """Construct URL from requested parameters."""
@@ -663,20 +756,20 @@ class _Scholarly:
         except KeyError:
             raise ValueError("Invalid category: %s. Choose one from %s", category, self.journal_categories.keys())
 
-    def save_journals_csv(self, filename, category="English", subcategory=None, include_comments=False):
+    def save_journals_csv(self, filename: Union[str, os.PathLike], category: str = "English",
+                          subcategory: Optional[str] = None, include_comments: bool = False) -> Dict[int, Journal]:
         """
         Save a list of journals to a file in CSV format.
+
+        :returns: the journal records after the file has been written
+        :raises OSError: the file could not be written
         """
         journals = self.get_journals(category, subcategory, include_comments)
-        try:
-            with open(filename, 'w') as f:
-                csv_writer = csv.writer(f)
-                header = ['Publication', 'h5-index', 'h5-median'] + ['Comment']*include_comments
-                csv_writer.writerow(header)
-                for rank, journal in journals.items():
-                    row = [journal['name'], journal['h5_index'], journal['h5_median']] + [journal.get('comment', '')]*include_comments
-                    csv_writer.writerow(row)
-        except IOError:
-            self.logger.error("Error writing journals as %s", filename)
-        finally:
-            return journals
+        with open(filename, 'w', encoding='utf-8', newline='') as f:
+            csv_writer = csv.writer(f)
+            header = ['Publication', 'h5-index', 'h5-median'] + ['Comment']*include_comments
+            csv_writer.writerow(header)
+            for journal in journals.values():
+                row = [journal['name'], journal['h5_index'], journal['h5_median']] + [journal.get('comment', '')]*include_comments
+                csv_writer.writerow(row)
+        return journals

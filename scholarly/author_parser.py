@@ -2,6 +2,8 @@ from .publication_parser import PublicationParser
 import re
 from .data_types import Author, AuthorSource, PublicationSource, PublicAccess
 import codecs
+from typing import Optional
+from urllib.parse import parse_qs, urlsplit
 
 _CITATIONAUTHRE = r'user=([\w-]*)'
 _HOST = 'https://scholar.google.com{0}'
@@ -10,6 +12,24 @@ _EMAILAUTHORRE = r'Verified email at '
 _CITATIONAUTH = '/citations?hl=en&user={0}'
 _COAUTH = '/citations?view_op=list_colleagues&hl=en&user={0}'
 _MANDATES = "/citations?hl=en&tzom=300&user={0}&view_op=list_mandates&pagesize={1}"
+_SCHOLAR_ORGANIZATION_HOST = re.compile(r'scholar\.google\.(?:com|(?:com\.|co\.)?[a-z]{2})')
+
+
+def _organization_id_from_href(href: str) -> Optional[str]:
+    """Read a single decimal ID from an explicit Scholar organization link."""
+    try:
+        url = urlsplit(href)
+    except ValueError:
+        return None
+    if url.path != '/citations' or url.scheme not in ('', 'http', 'https'):
+        return None
+    if (url.scheme or url.netloc) and not _SCHOLAR_ORGANIZATION_HOST.fullmatch(url.netloc.lower()):
+        return None
+    params = parse_qs(url.query, keep_blank_values=True)
+    ids = params.get('org', [])
+    if params.get('view_op') == ['view_org'] and len(ids) == 1 and re.fullmatch(r'[0-9]{1,20}', ids[0]):
+        return ids[0]
+    return None
 
 
 class AuthorParser:
@@ -86,11 +106,16 @@ class AuthorParser:
                 picture = _HOST.format(picture)
             author['url_picture'] = picture
 
-        affiliation = soup.find('div', class_='gsc_prf_il')
-        author['affiliation'] = affiliation.text
-        affiliation_link = affiliation.find('a')
-        if affiliation_link:
-            author['organization'] = int(affiliation_link.get('href').split("org=")[-1])
+        affiliation = soup.select_one('div.gsc_prf_il:not(#gsc_prf_ivh):not(#gsc_prf_int)')
+        if affiliation is not None:
+            author['affiliation'] = affiliation.text
+            for link in affiliation.find_all('a', href=True):
+                organization_id = _organization_id_from_href(link['href'])
+                organization_name = link.get_text(' ', strip=True)
+                if organization_id and organization_name:
+                    author['organization'] = int(organization_id)
+                    author['organization_name'] = organization_name
+                    break
         author['interests'] = [i.text.strip() for i in
                           soup.find_all('a', class_='gsc_prf_inta')]
         email = soup.find('div', id="gsc_prf_ivh", class_="gsc_prf_il")
@@ -152,14 +177,14 @@ class AuthorParser:
         while True:
             rows = soup.find_all('div', 'gsc_mnd_sec_na')
             if rows:
-                for row in rows[0].find_all('a', 'gsc_mnd_art_rvw gs_nph gsc_mnd_link_font'):
+                for row in rows[0].find_all('a', 'gsc_mnd_art_rvw gsc_mnd_link_font'):
                     author_pub_id = re.findall(r"citation_for_view=([\w:-]*)",
                                                row['data-href'])[0]
                     publications[author_pub_id]["public_access"] = False
 
             rows = soup.find_all('div', 'gsc_mnd_sec_avl')
             if rows:
-                for row in rows[0].find_all('a', 'gsc_mnd_art_rvw gs_nph gsc_mnd_link_font'):
+                for row in rows[0].find_all('a', 'gsc_mnd_art_rvw gsc_mnd_link_font'):
                     author_pub_id = re.findall(r"citation_for_view=([\w:-]*)",
                                                row['data-href'])[0]
                     publications[author_pub_id]["public_access"] = True
@@ -222,7 +247,7 @@ class AuthorParser:
     def _get_coauthors_long(self, author):
         """Get the long (>20) list of coauthors.
 
-        This method fetches the complete list of coauthors bu opening a new
+        This method fetches the complete list of coauthors by opening a new
         page filled with the complete coauthor list.
 
         Note:
@@ -283,7 +308,7 @@ class AuthorParser:
         :type sortby: string
         :param publication_limit: Select the max number of publications you want you want to fill for the author. Defaults to no limit.
         :type publication_limit: int
-        :returns: The filled object if fill was successfull, False otherwise.
+        :returns: The filled object if fill was successful, False otherwise.
         :rtype: Author or bool
 
         :Example::

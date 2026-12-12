@@ -1,12 +1,5 @@
-import sys
-
 from enum import Enum
-from typing import List, Dict
-
-if sys.version_info >= (3, 8):
-    from typing import TypedDict
-else:
-    from typing_extensions import TypedDict
+from typing import Dict, List, Optional, TypedDict, Union
 
 
 class PublicationSource(str, Enum):
@@ -16,11 +9,10 @@ class PublicationSource(str, Enum):
     * Appearing as a PUBLICATION SNIPPET and
     * Appearing as a paper in an AUTHOR PAGE
 
-    ------------
+    **Publication search snippet**
 
-    "PUBLICATION SEARCH SNIPPET".
     This form captures the publication  when it appears as a "snippet" in
-    the context of the resuls of a publication search. For example:
+    the context of the results of a publication search. For example:
 
     Publication search: https://scholar.google.com/scholar?hl=en&q=adaptive+fraud+detection&btnG=&as_sdt=0%2C33
 
@@ -43,13 +35,12 @@ class PublicationSource(str, Enum):
     We can fill these snippets by clicking on the "Cite" button" and get back the MLA/APA/Chicago/...
     citations forms, PLUS links for BibTeX, EndNote, RefMan, and RefWorks.
 
-    ------------
-    "AUTHOR PUBLICATION ENTRY"
+    **Author publication entry**
 
     We also have publications that appear in the "author pages" of Google Scholar.
     These publications are often a set of publications "merged" together.
 
-    The snippet version of these publications conains the title of the publication,
+    The snippet version of these publications contains the title of the publication,
     a subset of the authors, the (sometimes truncated) venue, and the year of the publication
     and the number of papers that cite the publication.
 
@@ -60,6 +51,7 @@ class PublicationSource(str, Enum):
     Detailed view page: https://scholar.google.com/citations?view_op=view_citation&hl=en&citation_for_view=-Km63D4AAAAJ:d1gkVwhDpl0C
     '''
     PUBLICATION_SEARCH_SNIPPET = "PUBLICATION_SEARCH_SNIPPET"
+    SERPAPI_SEARCH_RESULT = "SERPAPI_SEARCH_RESULT"
     AUTHOR_PUBLICATION_ENTRY = "AUTHOR_PUBLICATION_ENTRY"
     JOURNAL_CITATION_LIST = "JOURNAL_CITATION_LIST"
 
@@ -111,7 +103,7 @@ class BibEntry(TypedDict, total=False):
     :param bib_id: bib entry id (source: PUBLICATION_SEARCH_SNIPPET)
     :param abstract: description of the publication
     :param title: title of the publication
-    :param author: list of author the author names that contributed to this publication
+    :param author: author names as a list in search snippets or a BibTeX author string in detailed records
     :param pub_year: the year the publication was first published
     :param venue: the venue of the publication (source: PUBLICATION_SEARCH_SNIPPET)
     :param journal: Journal Name
@@ -119,6 +111,7 @@ class BibEntry(TypedDict, total=False):
     :param number: NA number of a publication
     :param pages: range of pages
     :param publisher: The publisher's name
+    :param doi: DOI name, when present in the bibliographic metadata
     :param citation: Formatted citation string, usually containing journal name, volume and page numbers (source: AUTHOR_PUBLICATION_ENTRY)
     :param pub_url: url of the website providing the publication
     """
@@ -126,7 +119,7 @@ class BibEntry(TypedDict, total=False):
     bib_id: str
     abstract: str
     title: str
-    author: str
+    author: Union[str, List[str]]
     pub_year: str
     venue: str
     journal: str
@@ -134,6 +127,7 @@ class BibEntry(TypedDict, total=False):
     number: str
     pages: str
     publisher: str
+    doi: str
     citation: str
 
 
@@ -165,7 +159,8 @@ class Publication(TypedDict, total=False):
 
     :param BibEntryCitation: contains additional information about the publication
     :param gsrank: position of the publication in the query (source: PUBLICATION_SEARCH_SNIPPET)
-    :param author_id: list of the corresponding author ids of the authors that contributed to the Publication (source: PUBLICATION_SEARCH_SNIPPET)
+    :param author_id: Scholar profile IDs in the order of the author names in the source byline.
+                      An empty string marks an author without a supported profile link.
     :param num_citations: number of citations of this Publication
     :param cites_id: This corresponds to a "single" publication on Google Scholar. Used in the web search
                        request to return all the papers that cite the publication. If cites_id =
@@ -183,10 +178,12 @@ class Publication(TypedDict, total=False):
                        the "citedby_url" will be a comma-separated list of values.
                        It is also used to return the "cluster" of all the different versions of the paper.
                        https://scholar.google.com/scholar?cluster=16766804411681372720&hl=en
-    :param cites_per_year: a dictionay containing the number of citations per year for this Publication
+    :param cites_per_year: a dictionary containing the number of citations per year for this Publication
                            (source: AUTHOR_PUBLICATION_ENTRY)
     :param eprint_url: digital version of the Publication. Usually it is a pdf.
     :param pub_url: url of the website providing the publication
+    :param doi: optional DOI supplied with publication metadata
+    :param snippet: Search result excerpt supplied by SerpAPI
     :param author_pub_id: The id of the paper on Google Scholar from an author page. Comes from the
                           parameter "citation_for_view=PA9La6oAAAAJ:YsMSGLbcyi4C". It combines the
                           author id, together with a publication id. It may corresponds to a merging
@@ -217,12 +214,56 @@ class Publication(TypedDict, total=False):
     mandates: List[Mandate]
     eprint_url: str
     pub_url: str
+    doi: str
+    snippet: str
     url_add_sclib: str
     url_related_articles: str
     url_scholarbib: str
     filled: bool
     source: PublicationSource
     container_type: str
+
+class _OrganizationIdentity(TypedDict):
+    Organization: str
+    id: str
+
+
+class OrganizationResult(_OrganizationIdentity, total=False):
+    """A Scholar organization link, optionally read from an author profile."""
+
+    fromauthor: bool
+
+
+class WorkInstitution(TypedDict):
+    """An institution linked to an authorship on a specific work."""
+
+    id: str
+    display_name: Optional[str]
+    country_code: Optional[str]
+
+
+class AffiliatedWork(TypedDict):
+    """OpenAlex work metadata and institutions on the work's authorships."""
+
+    id: str
+    title: Optional[str]
+    publication_year: Optional[int]
+    doi: Optional[str]
+    institutions: List[WorkInstitution]
+
+
+class CaseLawResult(TypedDict):
+    """Metadata for a CourtListener case, which can group several opinions."""
+
+    cluster_id: int
+    case_name: str
+    court: Optional[str]
+    court_id: Optional[str]
+    date_filed: Optional[str]
+    docket_number: Optional[str]
+    citations: List[str]
+    url: Optional[str]
+
 
 class Author(TypedDict, total=False):
     """
@@ -232,7 +273,8 @@ class Author(TypedDict, total=False):
     :param scholar_id: The id of the author on Google Scholar
     :param name: The name of the author
     :param affiliation: The affiliation of the author
-    :param organization: A unique ID of the organization (source: AUTHOR_PROFILE_PAGE)
+    :param organization: A unique ID from an organization link in the profile, when available
+    :param organization_name: The label of that organization link, when available
     :param email_domain: The email domain of the author (source: SEARCH_AUTHOR_SNIPPETS, AUTHOR_PROFILE_PAGE)
     :param url_picture: The URL for the picture of the author
     :param homepage: URL of the homepage of the author
@@ -257,6 +299,7 @@ class Author(TypedDict, total=False):
     name: str
     affiliation: str
     organization: int
+    organization_name: str
     email_domain: str
     url_picture: str
     homepage: str

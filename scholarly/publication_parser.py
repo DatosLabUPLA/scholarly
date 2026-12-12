@@ -1,7 +1,9 @@
 import re
-import bibtexparser
+from typing import Iterator, Optional, Tuple
+from urllib.parse import parse_qs, unquote, urlsplit
 import arrow
-from bibtexparser.bibdatabase import BibDatabase
+from bs4 import BeautifulSoup, Tag
+from ._bibtex import format_entry, parse_entry
 from .data_types import BibEntry, Mandate, Publication, PublicationSource
 
 
@@ -12,7 +14,17 @@ _CITATIONPUBRE = r'citation_for_view=([\w-]*:[\w-]*)'
 _BIBCITE = '/scholar?hl=en&q=info:{0}:scholar.google.com/\
 &output=cite&scirp={1}&hl=en'
 _CITEDBYLINK = '/scholar?hl=en&cites={0}'
+_RELATED_ID = re.compile(r'related:([A-Za-z0-9_-]+):scholar\.google\.com/?')
 _MANDATES_URL = '/citations?view_op=view_mandate&hl=en&citation_for_view={0}'
+_DOI_NAME = re.compile(r'10\.[0-9]+(?:\.[0-9]+)*/[^\s\x00-\x1f\x7f]+')
+_DOI_HOSTS = ('doi.org', 'dx.doi.org')
+_AUTHOR_PROFILE_ID = re.compile(r'[A-Za-z0-9_-]+')
+_SEARCH_AUTHOR_NOISE = re.compile(r'\d|Proceedings|Conference|Journal|Transactions|[()\[\]]')
+_REPORTED_RESULT_COUNT = re.compile(
+    r"^\s*(?:page\s+[0-9]+\s+of\s+)?(?:about\s+)?([0-9]+(?:[,.\s'’]+[0-9]+)*)\s+results?\b",
+    re.IGNORECASE,
+)
+_PUBLICATION_CACHE_SELECTOR = 'div.gs_r.gs_or.gs_scl[data-rp] div.gs_ri h3.gs_rt, div.gsc_mpat_ttl a[href]'
 
 _BIB_MAPPING = {
     'ENTRYTYPE': 'pub_type',
@@ -28,6 +40,96 @@ _BIB_REVERSE_MAPPING = {
     'pub_type': 'ENTRYTYPE',
     'bib_id': 'ID',
 }
+
+
+def _related_scholar_url(href):
+    try:
+        url = urlsplit(href)
+    except ValueError:
+        return None
+    if (url.scheme in ('', 'http', 'https') and url.netloc.lower() in ('', 'scholar.google.com')
+            and url.path == '/scholar'):
+        return url._replace(scheme='', netloc='', fragment='')
+    return None
+
+
+def _doi_from_link(link):
+    if not isinstance(link, str):
+        return None
+    try:
+        url = urlsplit(link.strip())
+        if url.scheme in ('', 'http', 'https') and url.hostname in _DOI_HOSTS:
+            name = unquote(url.path[1:], errors='strict')
+            if _DOI_NAME.fullmatch(name):
+                return name
+    except ValueError:
+        return None
+    return None
+
+
+def _metadata_doi(value):
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if name[:4].lower() == 'doi:':
+        name = name[4:].strip()
+    return name if _DOI_NAME.fullmatch(name) else _doi_from_link(name)
+
+
+def _author_id_from_link(href: str) -> str:
+    if not href:
+        return ''
+    try:
+        url = urlsplit(href)
+    except ValueError:
+        return ''
+    if (url.path != '/citations' or url.scheme not in ('', 'http', 'https')
+            or (url.scheme and not url.netloc) or url.netloc.lower() not in ('', 'scholar.google.com')):
+        return ''
+    author_id = parse_qs(url.query).get('user', [''])[0]
+    return author_id if _AUTHOR_PROFILE_ID.fullmatch(author_id) else ''
+
+
+def _author_credit_fragments(element: Tag, remaining: Optional[int]) -> Iterator[Tuple[str, str]]:
+    """Split on commas outside links so a linked name stays together."""
+    name = []
+    href = ''
+    for node in element.strings:
+        if remaining == 0:
+            break
+        text = str(node)[:remaining]
+        if remaining is not None:
+            remaining -= len(text)
+        link = node.find_parent('a', href=True)
+        if link is not None:
+            name.append(text)
+            href = href or link['href']
+            continue
+        parts = text.split(',')
+        for part in parts[:-1]:
+            name.append(part)
+            yield ''.join(name), href
+            name = []
+            href = ''
+        name.append(parts[-1])
+    yield ''.join(name), href
+
+
+def _author_credits(element: Tag, *, search_snippet: bool = False) -> Iterator[Tuple[str, str]]:
+    remaining = None
+    if search_snippet:
+        byline = element.get_text().replace('\xa0', ' ').partition(' - ')[0]
+        remaining = len(byline)
+    for name, href in _author_credit_fragments(element, remaining):
+        name = name.strip()
+        if search_snippet:
+            name = name.replace('\xa0', ' ').replace('&amp;', '&')
+            if _SEARCH_AUTHOR_NOISE.search(name):
+                continue
+            name = name.replace('…', '').strip()
+        if name:
+            yield name, _author_id_from_link(href)
+
 
 def remap_bib(parsed_bib: dict, mapping: dict, data_types:dict ={}) -> BibEntry:
     for key, value in mapping.items():
@@ -50,27 +152,28 @@ class _SearchScholarIterator(object):
         self._url = url
         self._pubtype = PublicationSource.PUBLICATION_SEARCH_SNIPPET if "/scholar?" in url else PublicationSource.JOURNAL_CITATION_LIST
         self._nav = nav
+        self.reported_total = None
+        self.observed_count = 0
         self._load_url(url)
-        self.total_results = self._get_total_results()
+        self.total_results = self.reported_total
+        if self.total_results is None and not self._soup.find('div', class_='gs_pda'):
+            self.total_results = len(self._rows)
         self.pub_parser = PublicationParser(self._nav)
 
     def _load_url(self, url: str):
         # this is temporary until setup json file
-        self._soup = self._nav._get_soup(url)
+        self._soup = self._nav._get_soup(url, cache_selector=_PUBLICATION_CACHE_SELECTOR)
         self._pos = 0
-        self._rows = self._soup.find_all('div', class_='gs_r gs_or gs_scl') + self._soup.find_all('div', class_='gsc_mpat_ttl')
+        self._rows = self._soup.select("div.gs_r.gs_or.gs_scl, div.gsc_mpat_ttl")
+        if self.reported_total is None and not self._soup.find('div', class_='gs_pda'):
+            self.reported_total = self._get_reported_total()
 
-    def _get_total_results(self):
-        if self._soup.find("div", class_="gs_pda"):
-            return None
-
-        for x in self._soup.find_all('div', class_='gs_ab_mdw'):
-            # Accounting for different thousands separators:
-            # comma, dot, space, apostrophe
-            match = re.match(pattern=r'(^|\s*About)\s*([0-9,\.\s’]+)', string=x.text)
+    def _get_reported_total(self) -> Optional[int]:
+        for summary in self._soup.find_all('div', class_='gs_ab_mdw'):
+            match = _REPORTED_RESULT_COUNT.match(summary.get_text(' '))
             if match:
-                return int(re.sub(pattern=r'[,\.\s’]',repl='', string=match.group(2)))
-        return 0
+                return int(re.sub(r'[^0-9]', '', match[1]))
+        return None
 
     # Iterator protocol
 
@@ -82,6 +185,7 @@ class _SearchScholarIterator(object):
             row = self._rows[self._pos]
             self._pos += 1
             res = self.pub_parser.get_publication(row, self._pubtype)
+            self.observed_count += 1
             return res
         elif self._soup.find(class_='gs_ico gs_ico_nav_next'):
             url = self._soup.find(
@@ -128,6 +232,8 @@ class PublicationParser(object):
             publication['bib']['pub_year'] = year.text.strip()
 
         author_citation = __data.find_all('div', class_='gs_gray')
+        if author_citation and author_citation[0].find('a', href=True):
+            self._set_profile_authors(publication, author_citation[0], only_linked=True)
         try:
             citation = author_citation[1].text
         except IndexError:
@@ -155,33 +261,22 @@ class PublicationParser(object):
         else:
             return publication
 
-    def _get_authorlist(self, authorinfo):
-        authorlist = list()
-        text = authorinfo.split(' - ')[0]
-        for i in text.split(','):
-            i = i.strip()
-            if bool(re.search(r'\d', i)):
-                continue
-            if ("Proceedings" in i or "Conference" in i or "Journal" in i or
-                    "(" in i or ")" in i or "[" in i or "]" in i or
-                    "Transactions" in i):
-                continue
-            i = i.replace("…", "")
-            authorlist.append(i)
-        return authorlist
-
-
     def _get_author_id_list(self, authorinfo_inner_html):
-        author_id_list = list()
-        html = authorinfo_inner_html.split(' - ')[0]
-        for author_html in html.split(','):
-            author_html = author_html.strip()
-            match = re.search('\\?user=(.*?)&amp;', author_html)
-            if match:
-                author_id_list.append(match.groups()[0])
-            else:
-                author_id_list.append("")
-        return author_id_list
+        authorinfo = BeautifulSoup(authorinfo_inner_html, 'html.parser')
+        return [author_id for _, author_id in _author_credits(authorinfo, search_snippet=True)]
+
+    @staticmethod
+    def _set_profile_authors(publication: Publication, element: Tag, *, only_linked: bool = False) -> None:
+        credits = list(_author_credits(element))
+        author_ids = [author_id for _, author_id in credits]
+        if only_linked and not any(author_ids):
+            return
+        authors = ' and '.join(name for name, _ in credits)
+        previous_ids = publication.get('author_id', [])
+        if authors == publication['bib'].get('author') and len(previous_ids) == len(author_ids):
+            author_ids = [author_id or previous_id for author_id, previous_id in zip(author_ids, previous_ids)]
+        publication['bib']['author'] = authors
+        publication['author_id'] = author_ids
 
     def _scholar_pub(self, __data, publication: Publication):
         databox = __data.find('div', class_='gs_ri')
@@ -202,13 +297,17 @@ class PublicationParser(object):
         if title.find('a'):
             publication['pub_url'] = title.find('a')['href']
 
+        pdf_div = __data.find('div', class_='gs_ggs gs_fl')
+        if pdf_div and pdf_div.find('a', href=True):
+            publication['eprint_url'] = pdf_div.find('a')['href']
+
         author_div_element = databox.find('div', class_='gs_a')
         authorinfo = author_div_element.text
         authorinfo = authorinfo.replace(u'\xa0', u' ')       # NBSP
         authorinfo = authorinfo.replace(u'&amp;', u'&')      # Ampersand
-        publication['bib']["author"] = self._get_authorlist(authorinfo)
-        authorinfo_html = author_div_element.decode_contents()
-        publication["author_id"] = self._get_author_id_list(authorinfo_html)
+        credits = list(_author_credits(author_div_element, search_snippet=True))
+        publication['bib']['author'] = [name for name, _ in credits]
+        publication['author_id'] = [author_id for _, author_id in credits]
 
         # There are 4 (known) patterns in the author/venue/year/host line:
         #  (A) authors - host
@@ -267,12 +366,17 @@ class PublicationParser(object):
         return publication
 
 
-    def fill(self, publication: Publication)->Publication:
+    def fill(self, publication: Publication, *, include_abstract: bool = True) -> Publication:
         """Populate the Publication with information from its profile
 
         :param publication: Scholar or Citation publication container object that is not filled
         :type publication: PublicationCitation or PublicationScholar
+        :param include_abstract: whether to keep the abstract in the bibliographic metadata
         """
+        if not include_abstract and publication.get('filled'):
+            publication['bib'].pop('abstract', None)
+            return publication
+
         if publication['source'] == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
             url = _CITATIONPUB.format(publication['author_pub_id'])
             soup = self.nav._get_soup(url)
@@ -286,12 +390,15 @@ class PublicationParser(object):
             if soup.find('a', class_='gsc_oci_title_link'):
                 publication['pub_url'] = soup.find(
                     'a', class_='gsc_oci_title_link')['href']
+            if soup.find('div', class_='gsc_oci_title_ggi'):
+                link = soup.find('a', attrs={'data-clk': True})
+                if link:
+                    publication['eprint_url'] = link['href']
             for item in soup.find_all('div', class_='gs_scl'):
                 key = item.find(class_='gsc_oci_field').text.strip().lower()
                 val = item.find(class_='gsc_oci_value')
-                if key == 'authors' or key == 'inventors':
-                    publication['bib']['author'] = ' and '.join(
-                        [i.strip() for i in val.text.split(',')])
+                if key in ('authors', 'inventors'):
+                    self._set_profile_authors(publication, val)
                 elif key == 'journal':
                     publication['bib']['journal'] = val.text
                 elif key == 'conference':
@@ -304,6 +411,15 @@ class PublicationParser(object):
                     publication['bib']['pages'] = val.text
                 elif key == 'publisher':
                     publication['bib']['publisher'] = val.text
+                elif key == 'doi' and val is not None:
+                    doi = _metadata_doi(val.get_text(strip=True))
+                    if doi is None:
+                        for link in val.find_all('a', href=True):
+                            doi = _doi_from_link(link['href'])
+                            if doi:
+                                break
+                    if doi:
+                        publication['bib']['doi'] = doi
                 elif key == 'publication date':
 
                     patterns = ['YYYY/M',
@@ -312,8 +428,14 @@ class PublicationParser(object):
                                 'YYYY/M/DD',
                                 'YYYY/M/D',
                                 'YYYY/MM/D']
-                    publication['bib']['pub_year'] = arrow.get(val.text, patterns).year
-                elif key == 'description':
+                    try:
+                        publication['bib']['pub_year'] = arrow.get(val.text, patterns).year
+                    except ValueError:
+                        # fallback to regex year extraction if arrow fails
+                        match = re.search(r'\d{4}', val.text)
+                        publication['bib']['pub_year'] = match.group() if match else ""
+                    publication['bib']['pub_date'] = val.text
+                elif key == 'description' and include_abstract:
                     # try to find all the gsh_csp if they exist
                     abstract = val.find_all(class_='gsh_csp')
                     result = ""
@@ -341,10 +463,12 @@ class PublicationParser(object):
                         _SCHOLARPUBRE, val.a['href'])[0].split(',')
                     publication['citedby_url'] = _CITEDBYLINK.format(','.join(publication['cites_id']))
                 elif key == 'scholar articles':
-                    for entry in val.find_all('a'):
-                        if entry.text.lower() == 'related articles':
-                            publication['url_related_articles'] = entry.get('href')[26:]
-                            break
+                    for entry in val.find_all('a', href=True):
+                        if entry.get_text(strip=True).lower() == 'related articles':
+                            related = _related_scholar_url(entry['href'])
+                            if related is not None:
+                                publication['url_related_articles'] = related.geturl()
+                                break
             # number of citation per year
             years = [int(y.text) for y in soup.find_all(class_='gsc_oci_g_t')]
             cites = [int(c.text) for c in soup.find_all(class_='gsc_oci_g_al')]
@@ -365,16 +489,17 @@ class PublicationParser(object):
 
             publication['filled'] = True
         elif publication['source'] == PublicationSource.PUBLICATION_SEARCH_SNIPPET:
-            bibtex_url = self._get_bibtex(publication['url_scholarbib'])
-            bibtex = self.nav._get_page(bibtex_url)
-            parser = bibtexparser.bparser.BibTexParser(common_strings=True)
-            parsed_bib = remap_bib(bibtexparser.loads(bibtex,parser).entries[-1], _BIB_MAPPING, _BIB_DATATYPES)
+            parsed_bib = self._read_bibtex(publication['url_scholarbib'])
+            if not parsed_bib:
+                raise ValueError('The citation menu contains no BibTeX link.')
             publication['bib'].update(parsed_bib)
             publication['filled'] = True
+        if not include_abstract:
+            publication['bib'].pop('abstract', None)
         return publication
 
 
-    def citedby(self, publication: Publication) -> _SearchScholarIterator or list:
+    def citedby(self, publication: Publication) -> Iterator[Publication]:
         """Searches Google Scholar for other articles that cite this Publication and
         returns a Publication generator.
 
@@ -384,9 +509,12 @@ class PublicationParser(object):
         :getter: Returns a Generator of Publications that cited the current.
         :type: Iterator[:class:`Publication`]
         """
+        if publication.get('num_citations') == 0:
+            return iter(())
         if not publication['filled']:
             publication = self.fill(publication)
-        return _SearchScholarIterator(self.nav, publication['citedby_url'])
+        url = publication.get('citedby_url')
+        return _SearchScholarIterator(self.nav, url) if url else iter(())
 
     def bibtex(self, publication: Publication) -> str:
         """Returns the publication as a Bibtex entry
@@ -399,23 +527,64 @@ class PublicationParser(object):
         """
         if not publication['filled']:
             publication = self.fill(publication)
-        a = BibDatabase()
-        converted_dict = publication['bib']
+        if publication.get('source') == PublicationSource.AUTHOR_PUBLICATION_ENTRY:
+            converted_dict = self._author_profile_bibtex(publication)
+        else:
+            converted_dict = publication['bib'].copy()
+        if publication.get('source') == PublicationSource.SERPAPI_SEARCH_RESULT:
+            if isinstance(converted_dict.get('author'), list):
+                converted_dict['author'] = ' and '.join(converted_dict['author'])
+            if 'pub_year' in converted_dict:
+                converted_dict['year'] = converted_dict.pop('pub_year')
+        doi = (
+            _metadata_doi(converted_dict.get('doi'))
+            or _metadata_doi(converted_dict.get('DOI'))
+            or _metadata_doi(publication.get('doi'))
+            or _doi_from_link(publication.get('pub_url'))
+            or _doi_from_link(converted_dict.get('url'))
+            or _doi_from_link(publication.get('eprint_url'))
+        )
+        try:
+            url = publication['eprint_url']
+        except KeyError:
+            url = publication.get('pub_url', '')
+        converted_dict['url'] = url
         converted_dict = remap_bib(converted_dict, _BIB_REVERSE_MAPPING)
-        str_dict = {key: str(value) for key, value in converted_dict.items()}
-        # convert every key of the dictionary to string to be Bibtex compatible
-        a.entries = [str_dict]
-        return bibtexparser.dumps(a)
+        str_dict = {key: str(value) for key, value in converted_dict.items() if key not in ('doi', 'DOI')}
+        if doi:
+            str_dict['doi'] = doi
+        return format_entry(str_dict)
+
+    def _author_profile_bibtex(self, publication):
+        bib = publication['bib'].copy()
+        if not (bib.get('bib_id') and bib.get('pub_type')):
+            related = _related_scholar_url(publication.get('url_related_articles', ''))
+            if related is not None:
+                query = parse_qs(related.query).get('q', [''])[0]
+                match = _RELATED_ID.fullmatch(query)
+                if match:
+                    bib.update(self._read_bibtex(_BIBCITE.format(match[1], 0)))
+
+        bib['pub_type'] = bib.get('pub_type') or 'misc'
+        bib['bib_id'] = bib.get('bib_id') or publication['author_pub_id']
+        return bib
+
+    def _read_bibtex(self, citation_url):
+        download_url = self._get_bibtex(citation_url)
+        if not download_url:
+            return {}
+        bibtex = self.nav._get_page(download_url)
+        return remap_bib(parse_entry(bibtex), _BIB_MAPPING, _BIB_DATATYPES)
 
     def _get_bibtex(self, bib_url) -> str:
         """Retrieves the bibtex url"""
 
         soup = self.nav._get_soup(bib_url)
-        styles = soup.find_all('a', class_='gs_citi')
+        styles = soup.find_all('a', class_='gs_citi', href=True)
 
         for link in styles:
-            if link.string.lower() == "bibtex":
-                return link.get('href')
+            if link.get_text(strip=True).lower() == 'bibtex':
+                return link['href']
         return ''
 
     def _fill_public_access_mandates(self, publication: Publication) -> None:
