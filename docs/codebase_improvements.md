@@ -98,3 +98,21 @@ This document summarizes high-impact opportunities to improve maintainability, r
 - Fixed a typo in a test docstring (`fiile` -> `file`).
 
 These are small quality improvements that reduce brittle test style and clean up minor docs noise.
+
+## Next implementation round
+
+The fork has integrated upstream `develop` and added offline regressions for proxy routing, request limits, free-proxy exhaustion, and publication result deduplication. Search annotations, BibTeX 1 and 2 compatibility, and Selenium 4 startup are covered in the same suite. Run `python -m unittest -v test_regressions` after installing the package. Keep each fix or feature in its own commit with a regression test at its public entry point.
+
+| Item | Acceptance criteria |
+| --- | --- |
+| BibTeX from author profiles ([#557](https://github.com/scholarly-python-package/scholarly/pull/557)) | Filling an author publication without a related-articles link still works. Fetch supplemental citation data only when exporting BibTeX and an identifier is available. |
+| Browser cookies ([#581](https://github.com/scholarly-python-package/scholarly/pull/581)) | Cookie transfer preserves domain, path, secure flag and expiry without changing HTTPX proxy routing. Test with local fixtures and no personal browser cookies. |
+| Empty search and unusable links | Cover zero results for single-publication search, zero citations, and absent related-article links before adding callers that expect empty result sets. |
+| CSV exports | Cover Windows line endings, Unicode and failed writes. A failed write is distinguishable from a saved file. |
+| DOI export ([#499](https://github.com/scholarly-python-package/scholarly/issues/499)) | Export an explicit DOI from available metadata. Preserve output for records without a DOI and verify that export makes no additional requests. |
+| Abstract and author metadata ([#539](https://github.com/scholarly-python-package/scholarly/issues/539), [#538](https://github.com/scholarly-python-package/scholarly/issues/538)) | Make abstract omission optional. Expose existing author IDs or links, and make full profile retrieval opt-in. |
+| Counts and cache ([#524](https://github.com/scholarly-python-package/scholarly/issues/524), [#518](https://github.com/scholarly-python-package/scholarly/issues/518)) | Distinguish the reported total from the number of records observed. Start with an optional local cache and test expiration, invalidation and unsuccessful responses. |
+| Organization lookup ([#588](https://github.com/scholarly-python-package/scholarly/issues/588), [#514](https://github.com/scholarly-python-package/scholarly/issues/514)) | Verify that the source explicitly associates an organization ID with a name before exposing a lookup. Require affiliation metadata from the source before offering a publication filter by organization or country. |
+| Additional sources ([SerpAPI #425](https://github.com/scholarly-python-package/scholarly/issues/425), [legal opinions #505](https://github.com/scholarly-python-package/scholarly/issues/505)) | Evaluate each separately. Use an explicit provider with its own response fixtures for SerpAPI, and identify a source that permits programmatic access before designing a legal-opinions parser. |
+| MCP ([#593](https://github.com/scholarly-python-package/scholarly/pull/593)) | Defer until empty-result handling is stable. Start with an optional local `stdio` server, enforce finite limits and test startup and tools with a simulated backend. |
+| Documentation ([#199](https://github.com/scholarly-python-package/scholarly/issues/199), [#406](https://github.com/scholarly-python-package/scholarly/issues/406)) | Document supported search filters and operators against verified query URLs. Keep examples reproducible with small sets of saved results. |
