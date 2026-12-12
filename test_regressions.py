@@ -175,6 +175,133 @@ class TestAuthorAffiliations(unittest.TestCase):
                 + '<div id="gsc_prf_ivh" class="gsc_prf_il">Verified email at example.edu</div>')
 
 
+class TestSerpApiSearch(unittest.TestCase):
+    @staticmethod
+    def _response(payload, status=200):
+        return Mock(status_code=status, json=Mock(return_value=payload))
+
+    def test_opt_in_maps_publications_and_fetches_later_pages_on_demand(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+        from scholarly.data_types import PublicationSource
+
+        first = self._response({
+            'search_metadata': {'status': 'Success'},
+            'search_information': {'total_results': 450},
+            'organic_results': [{
+                'position': 0, 'title': 'An example', 'result_id': 'result1', 'link': 'https://doi.org/10.5555/example',
+                'snippet': 'Text from the results page',
+                'publication_info': {'summary': 'A One, B Two - Example Journal, 2025 - Publisher',
+                                     'authors': [{'name': 'A One', 'author_id': 'author1'}, {'name': 'B Two'}]},
+                'resources': [{'link': 'https://example.org/file.pdf', 'file_format': 'PDF'}],
+                'inline_links': {'cited_by': {'total': 2, 'link': 'https://scholar.google.com/scholar?cites=123'},
+                                 'related_pages_link': 'https://scholar.google.com/scholar?q=related:result1'},
+            }],
+            'serpapi_pagination': {'next': 'https://serpapi.com/search.json?start=30&q=ignore&api_key=ignore'},
+        })
+        second = self._response({'search_metadata': {'status': 'Success'}, 'organic_results': [{
+            'title': 'Second', 'publication_info': {'summary': 'C Three… - 2020 - Publisher'},
+        }]})
+        with patch.dict('os.environ', {'SERPAPI_API_KEY': 'fixture-key'}), \
+                patch('requests.get', side_effect=[first, second]) as api, \
+                patch.object(Navigator(), '_get_page') as direct:
+            results = scholarly.search_pubs('Música & science', patents=False, citations=False,
+                                            year_low=2019, year_high=2025, sort_by='date',
+                                            include_last_year='everything', start_index=20, provider='serpapi')
+            self.assertEqual((results.reported_total, results.total_results, results.observed_count), (450, 450, 0))
+            publication = next(results)
+            self.assertEqual(api.call_count, 1)
+            self.assertEqual(publication['source'], PublicationSource.SERPAPI_SEARCH_RESULT)
+            self.assertEqual(publication['bib']['author'], ['A One', 'B Two'])
+            self.assertEqual(publication['bib']['pub_year'], '2025')
+            self.assertEqual(publication['bib']['venue'], 'Example Journal')
+            self.assertEqual(publication['author_id'], ['author1', ''])
+            self.assertEqual(publication['num_citations'], 2)
+            self.assertEqual(publication['citedby_url'], '/scholar?cites=123')
+            self.assertEqual(publication['url_related_articles'], '/scholar?q=related:result1')
+            self.assertEqual(publication['eprint_url'], 'https://example.org/file.pdf')
+            self.assertEqual(publication['snippet'], 'Text from the results page')
+            self.assertIn('@misc{result1,', scholarly.bibtex(publication))
+            self.assertIn('doi = {10.5555/example}', scholarly.bibtex(publication))
+            second_publication = next(results)
+            self.assertEqual(second_publication['bib']['title'], 'Second')
+            self.assertEqual(second_publication['bib']['author'], ['C Three'])
+            self.assertEqual(second_publication['author_id'], [''])
+            self.assertEqual(list(results), [])
+            self.assertEqual((results.reported_total, results.observed_count), (450, 2))
+        direct.assert_not_called()
+        params = {'engine': 'google_scholar', 'q': 'Música & science', 'hl': 'en', 'as_sdt': 0, 'as_vis': 1,
+                  'as_ylo': 2019, 'as_yhi': 2025, 'scisbd': 2, 'start': 20, 'api_key': 'fixture-key'}
+        self.assertEqual(api.call_args_list, [
+            call('https://serpapi.com/search.json', params=params, timeout=30, allow_redirects=False),
+            call('https://serpapi.com/search.json', params=dict(params, start=30), timeout=30, allow_redirects=False),
+        ])
+
+    def test_default_search_ignores_the_key_and_explicit_provider_requires_it(self):
+        from scholarly import scholarly
+        from scholarly._navigator import Navigator
+
+        with patch.dict('os.environ', {'SERPAPI_API_KEY': 'fixture-key'}), patch('requests.get') as api, \
+                patch.object(Navigator(), '_get_page', return_value='<html></html>') as direct:
+            self.assertEqual(list(scholarly.search_pubs('example')), [])
+            direct.assert_called_once()
+            with patch.dict('os.environ', {'SERPAPI_API_KEY': ''}), self.assertRaisesRegex(ValueError, 'SERPAPI_API_KEY'):
+                scholarly.search_pubs('example', provider='serpapi')
+            with self.assertRaisesRegex(ValueError, 'provider'):
+                scholarly.search_pubs('example', provider='typo')
+            api.assert_not_called()
+
+    def test_documented_empty_response_is_distinct_from_errors(self):
+        from requests import RequestException
+        from scholarly import scholarly
+
+        empty = self._response({'search_metadata': {'status': 'Success'},
+                                'search_information': {'organic_results_state': 'Fully empty'},
+                                'error': "Google hasn't returned any results for this query."})
+        failures = [self._response({'error': 'fixture-key'}, 401), self._response({}, 429),
+                    self._response({'search_metadata': {'status': 'Error'}, 'error': 'fixture-key'}),
+                    self._response(['not an object']), Mock(status_code=200, json=Mock(side_effect=ValueError())),
+                    RequestException('request URL contained fixture-key')]
+        with patch.dict('os.environ', {'SERPAPI_API_KEY': 'fixture-key'}):
+            with patch('requests.get', return_value=empty):
+                results = scholarly.search_pubs('example', provider='serpapi')
+                self.assertEqual(list(results), [])
+                self.assertEqual((results.reported_total, results.total_results, results.observed_count), (None, 0, 0))
+            for failure in failures:
+                with self.subTest(failure=failure), patch('requests.get', side_effect=[failure]) as api:
+                    with self.assertRaisesRegex(RuntimeError, 'SerpAPI') as error:
+                        scholarly.search_pubs('example', provider='serpapi')
+                    self.assertNotIn('fixture-key', str(error.exception))
+                    api.assert_called_once()
+
+    def test_external_or_non_advancing_pagination_is_not_followed(self):
+        from scholarly import scholarly
+
+        for next_page in ('https://example.org/search.json?start=10', 'https://serpapi.com/search.json?start=0'):
+            page = self._response({'search_metadata': {'status': 'Success'}, 'organic_results': [{'title': 'First'}],
+                                   'serpapi_pagination': {'next': next_page}})
+            with self.subTest(next_page=next_page), patch.dict('os.environ', {'SERPAPI_API_KEY': 'fixture-key'}), \
+                    patch('requests.get', return_value=page) as api:
+                results = scholarly.search_pubs('example', provider='serpapi')
+                self.assertEqual([pub['bib']['title'] for pub in results], ['First'])
+                api.assert_called_once()
+
+    def test_invalid_second_page_preserves_observed_count(self):
+        from scholarly import scholarly
+
+        first = self._response({'search_metadata': {'status': 'Success'}, 'organic_results': [{'title': 'First'}],
+                                'serpapi_pagination': {'next': 'https://serpapi.com/search.json?start=10'}})
+        second = self._response({'search_metadata': {'status': 'Success'}, 'organic_results': [None]})
+        with patch.dict('os.environ', {'SERPAPI_API_KEY': 'fixture-key'}), \
+                patch('requests.get', side_effect=[first, second]) as api:
+            results = scholarly.search_pubs('example', provider='serpapi')
+            self.assertEqual(next(results)['bib']['title'], 'First')
+            with self.assertRaisesRegex(RuntimeError, 'SerpAPI returned invalid publication results'):
+                next(results)
+            self.assertEqual(results.observed_count, 1)
+            self.assertEqual(api.call_args.kwargs['params']['as_sdt'], 7)
+
+
 class TestBibtexInstallation(unittest.TestCase):
     def _export_bibtex(self, bibtex):
         from bs4 import BeautifulSoup

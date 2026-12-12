@@ -531,6 +531,11 @@ class PublicationParser(object):
             converted_dict = self._author_profile_bibtex(publication)
         else:
             converted_dict = publication['bib'].copy()
+        if publication.get('source') == PublicationSource.SERPAPI_SEARCH_RESULT:
+            if isinstance(converted_dict.get('author'), list):
+                converted_dict['author'] = ' and '.join(converted_dict['author'])
+            if 'pub_year' in converted_dict:
+                converted_dict['year'] = converted_dict.pop('pub_year')
         doi = (
             _metadata_doi(converted_dict.get('doi'))
             or _metadata_doi(converted_dict.get('DOI'))

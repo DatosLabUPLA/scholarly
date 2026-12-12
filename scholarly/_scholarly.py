@@ -10,6 +10,7 @@ import re
 from typing import Dict, Generator, Iterator, List, Optional, Union
 from ._navigator import Navigator
 from ._proxy_generator import ProxyGenerator
+from ._serpapi import _SearchSerpApiIterator
 from dotenv import find_dotenv, load_dotenv
 from .author_parser import AuthorParser
 from .publication_parser import PublicationParser, _SearchScholarIterator
@@ -107,7 +108,8 @@ class _Scholarly:
                     citations: bool = True, year_low: Optional[int] = None,
                     year_high: Optional[int] = None, sort_by: str = "relevance",
                     include_last_year: str = "abstracts",
-                    start_index: int = 0)->_SearchScholarIterator:
+                    start_index: int = 0, *, provider: str = 'scholar'
+                    ) -> Union[_SearchScholarIterator, _SearchSerpApiIterator]:
         """Searches by query and returns a generator of Publication objects
 
         :param query: terms to be searched
@@ -126,6 +128,7 @@ class _Scholarly:
         :type include_last_year: string, optional
         :param start_index: starting index of list of publications, defaults to 0
         :type start_index: int, optional
+        :param provider: ``scholar`` for direct search or ``serpapi`` with ``SERPAPI_API_KEY`` set
         :returns: Generator of Publication objects
         :rtype: Iterator[:class:`Publication`]
 
@@ -173,6 +176,27 @@ class _Scholarly:
              'url_scholarbib': '/scholar?q=info:K8ZpoI6hZNoJ:scholar.google.com/&output=cite&scirp=0&hl=en'}
 
         """
+        if provider == 'serpapi':
+            api_key = os.environ.get('SERPAPI_API_KEY', '').strip()
+            if not api_key:
+                raise ValueError('Set SERPAPI_API_KEY to use the serpapi provider.')
+            params = {'engine': 'google_scholar', 'q': query, 'hl': 'en', 'start': max(0, start_index),
+                      'as_vis': int(not citations), 'as_sdt': 7 if patents else 0}
+            if year_low is not None:
+                params['as_ylo'] = year_low
+            if year_high is not None:
+                params['as_yhi'] = year_high
+            if sort_by == 'date':
+                scopes = {'abstracts': 1, 'everything': 2}
+                if include_last_year not in scopes:
+                    raise ValueError("include_last_year must be 'abstracts' or 'everything'.")
+                params['scisbd'] = scopes[include_last_year]
+            elif sort_by != 'relevance':
+                raise ValueError("sort_by must be 'relevance' or 'date'.")
+            return _SearchSerpApiIterator(api_key, params)
+        if provider != 'scholar':
+            raise ValueError("provider must be 'scholar' or 'serpapi'.")
+
         url = self._construct_url(_PUBSEARCH.format(requests.utils.quote(query)), patents=patents,
                                   citations=citations, year_low=year_low, year_high=year_high,
                                   sort_by=sort_by, include_last_year=include_last_year, start_index=start_index)
@@ -307,7 +331,7 @@ class _Scholarly:
             return
 
         citation_count = object.get('num_citations')
-        if citation_count is None or citation_count <= 1000:
+        if citation_count is None or citation_count <= 1000 or object['source'] == PublicationSource.SERPAPI_SEARCH_RESULT:
             return PublicationParser(self.__nav).citedby(object)
 
         self.logger.debug("Since the paper titled %s has %d citations (>1000), "
@@ -479,7 +503,8 @@ class _Scholarly:
             return
 
         source = object['source']
-        if source not in (PublicationSource.AUTHOR_PUBLICATION_ENTRY, PublicationSource.PUBLICATION_SEARCH_SNIPPET):
+        if source not in (PublicationSource.AUTHOR_PUBLICATION_ENTRY, PublicationSource.PUBLICATION_SEARCH_SNIPPET,
+                          PublicationSource.SERPAPI_SEARCH_RESULT):
             return
         url = object.get('url_related_articles')
         if not url and source == PublicationSource.AUTHOR_PUBLICATION_ENTRY and not object.get('filled'):

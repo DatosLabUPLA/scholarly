@@ -60,6 +60,7 @@ class PublicationSource(str, Enum):
     Detailed view page: https://scholar.google.com/citations?view_op=view_citation&hl=en&citation_for_view=-Km63D4AAAAJ:d1gkVwhDpl0C
     '''
     PUBLICATION_SEARCH_SNIPPET = "PUBLICATION_SEARCH_SNIPPET"
+    SERPAPI_SEARCH_RESULT = "SERPAPI_SEARCH_RESULT"
     AUTHOR_PUBLICATION_ENTRY = "AUTHOR_PUBLICATION_ENTRY"
     JOURNAL_CITATION_LIST = "JOURNAL_CITATION_LIST"
 
@@ -191,6 +192,7 @@ class Publication(TypedDict, total=False):
     :param eprint_url: digital version of the Publication. Usually it is a pdf.
     :param pub_url: url of the website providing the publication
     :param doi: optional DOI supplied with publication metadata
+    :param snippet: Search result excerpt supplied by SerpAPI
     :param author_pub_id: The id of the paper on Google Scholar from an author page. Comes from the
                           parameter "citation_for_view=PA9La6oAAAAJ:YsMSGLbcyi4C". It combines the
                           author id, together with a publication id. It may corresponds to a merging
@@ -222,6 +224,7 @@ class Publication(TypedDict, total=False):
     eprint_url: str
     pub_url: str
     doi: str
+    snippet: str
     url_add_sclib: str
     url_related_articles: str
     url_scholarbib: str

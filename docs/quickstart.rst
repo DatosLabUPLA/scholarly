@@ -215,6 +215,25 @@ Please note that the ``author_id`` array is positionally matching with
 the ``author`` array. You can use the ``author_id`` to get further
 details about the author using the ``search_author_id`` method.
 
+To search through SerpAPI, set ``SERPAPI_API_KEY`` in your environment and
+select the provider for that query. Installing an extra package is unnecessary.
+
+.. code:: python
+
+    >>> results = scholarly.search_pubs('graph neural networks', year_low=2024, provider='serpapi')
+    >>> publication = next(results, None)
+
+The default provider is direct Google Scholar search. With SerpAPI, the first
+page is requested when creating the iterator, and later pages are requested as
+you consume it. Requests may count toward your SerpAPI quota. Authentication,
+quota, and transport errors are raised without falling back to direct search.
+
+SerpAPI returns search-result metadata. Its excerpt is stored in ``snippet``.
+BibTeX export uses the available metadata locally, and ``fill`` does not enrich
+these records. Following cited-by and related-article links still uses the
+direct Scholar methods. See the `Google Scholar API documentation
+<https://serpapi.com/google-scholar-api>`_ for the provider's response fields.
+
 ``fill``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Fill the Author and Publications container objects with additional information.
