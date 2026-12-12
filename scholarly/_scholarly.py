@@ -42,9 +42,9 @@ class _Scholarly:
         return self._journal_categories
 
     def set_retries(self, num_retries: int)->None:
-        """Sets the number of retries in case of errors
+        """Sets the maximum number of attempts to fetch a page.
 
-        :param num_retries: the number of retries
+        :param num_retries: includes the initial attempt and any proxy fallback
         :type num_retries: int
         """
 

@@ -78,11 +78,12 @@ class Navigator(object, metaclass=Singleton):
         self.got_403 = False
         if premium:
             self._session1 = self.pm1._new_session(**kwargs)
-        else:
-            self._session2 = self.pm2._new_session(**kwargs)
+            return self._session1
+        self._session2 = self.pm2._new_session(**kwargs)
+        return self._session2
 
 
-    def _get_page(self, pagerequest: str, premium: bool = False) -> str:
+    def _get_page(self, pagerequest: str, premium: bool = False, *, remaining=None) -> str:
         """Return the data from a webpage
 
         :param pagerequest: the page url
@@ -94,7 +95,8 @@ class Navigator(object, metaclass=Singleton):
         :raises: MaxTriesExceededException, DOSException
         """
         self.logger.info("Getting %s", pagerequest)
-        resp = None
+        if remaining is None:
+            remaining = self._max_retries
         tries = 0
         if ("citations?" in pagerequest) and (not premium):
             pm = self.pm2
@@ -104,10 +106,14 @@ class Navigator(object, metaclass=Singleton):
             pm = self.pm1
             session = self._session1
             premium = True
-        if pm.proxy_mode is ProxyMode.SCRAPERAPI:
-            self.set_timeout(60)
-        timeout=self._TIMEOUT
-        while tries < self._max_retries:
+        base_timeout = 60 if pm.proxy_mode is ProxyMode.SCRAPERAPI else self._TIMEOUT
+        timeout = base_timeout
+        # Keep one attempt for the primary proxy when the request starts on the secondary.
+        reserved = 1 if not premium and remaining > 1 else 0
+        while remaining > reserved:
+            remaining -= 1
+            tries += 1
+            can_retry = remaining > reserved
             try:
                 w = random.uniform(1,2)
                 time.sleep(w)
@@ -119,13 +125,18 @@ class Navigator(object, metaclass=Singleton):
 
                 if resp.status_code == 200 and not has_captcha:
                     return resp.text
-                elif resp.status_code == 404:
+                redirected = resp.status_code == 302 and resp.has_redirect_location and not has_captcha
+                if redirected:
+                    self.logger.debug("Got a redirect.")
+                    pagerequest = resp.headers["location"]
+                if not can_retry:
+                    break
+                if resp.status_code == 404:
                     # If the scholar_id was approximate, it first appears as
                     # 404 (or 302), and then gets redirected to the correct profile.
                     # In such cases, we need to try again with the same session.
                     # See https://github.com/scholarly-python-package/scholarly/issues/469.
                     self.logger.debug("Got a 404 error. Attempting with same proxy")
-                    tries += 1
                     continue
                 elif has_captcha:
                     self.logger.info("Got a captcha request.")
@@ -142,21 +153,18 @@ class Navigator(object, metaclass=Singleton):
                                 w = random.uniform(60, 2*60)
                                 self.logger.info("Will retry after %.2f seconds (with another session).", w)
                                 time.sleep(w)
-                        self._new_session(premium=premium)
+                        session = self._new_session(premium=premium)
                         self.got_403 = True
 
                         continue # Retry request within same session
                     else:
                         self.logger.info("We can use another connection... let's try that.")
-                elif resp.status_code == 302 and resp.has_redirect_location:
-                    self.logger.debug("Got a redirect.")
-                    pagerequest = resp.headers["location"]
-                else:
+                elif not redirected:
                     self.logger.info("""Response code %d.
                                     Retrying...""", resp.status_code)
 
             except DOSException:
-                if not pm.has_proxy():
+                if can_retry and not pm.has_proxy():
                     self.logger.info("No other connections possible.")
                     w = random.uniform(60, 2*60)
                     self.logger.info("Will retry after %.2f seconds (with the same session).", w)
@@ -165,9 +173,9 @@ class Navigator(object, metaclass=Singleton):
             except (Timeout, TimeoutException) as e:
                 err = "Timeout Exception %s while fetching page: %s" % (type(e).__name__, e.args)
                 self.logger.info(err)
-                if timeout < 3*self._TIMEOUT:
+                if can_retry and timeout < 3 * base_timeout:
                     self.logger.info("Increasing timeout and retrying within same session.")
-                    timeout = timeout + self._TIMEOUT
+                    timeout += base_timeout
                     continue
                 self.logger.info("Giving up this session.")
             except Exception as e:
@@ -175,7 +183,8 @@ class Navigator(object, metaclass=Singleton):
                 self.logger.info(err)
                 self.logger.info("Retrying with a new session.")
 
-            tries += 1
+            if not can_retry:
+                break
             try:
                 session, timeout = pm.get_next_proxy(num_tries = tries, old_timeout = timeout, old_proxy=pm._proxies.get('http', None))
             except Exception:
@@ -184,10 +193,9 @@ class Navigator(object, metaclass=Singleton):
                 break
 
         # If secondary proxy does not work, try again primary proxy.
-        if not premium:
-            return self._get_page(pagerequest, True)
-        else:
-            raise MaxTriesExceededException("Cannot Fetch from Google Scholar.")
+        if not premium and remaining:
+            return self._get_page(pagerequest, True, remaining=remaining)
+        raise MaxTriesExceededException("Cannot Fetch from Google Scholar.")
 
 
     def _set_retries(self, num_retries: int) -> None:

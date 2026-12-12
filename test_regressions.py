@@ -1,7 +1,7 @@
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class TestBibtexInstallation(unittest.TestCase):
@@ -62,6 +62,94 @@ class TestSearchResults(unittest.TestCase):
 
         self.assertEqual(titles, ['First Article', 'Second Article'])
         self.assertEqual(results.total_results, 2)
+
+
+class TestRequestAttempts(unittest.TestCase):
+    def setUp(self):
+        from scholarly._navigator import Navigator
+
+        self.navigator = Navigator()
+        self.primary = Mock(proxy_mode=None)
+        self.primary.has_proxy.return_value = False
+        self.secondary = Mock(proxy_mode=None)
+        self.secondary.has_proxy.return_value = False
+        self.session = Mock()
+        self.secondary_session = Mock()
+        self.enter_patch(patch.multiple(
+            self.navigator, pm1=self.primary, pm2=self.secondary,
+            _session1=self.session, _session2=self.secondary_session,
+            _max_retries=1, got_403=False,
+        ))
+        self.enter_patch(patch('scholarly._navigator.time.sleep'))
+
+    def enter_patch(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_terminal_failures_consume_the_attempt_without_renewing_session(self):
+        from requests.exceptions import Timeout
+
+        from scholarly import MaxTriesExceededException
+
+        cases = {
+            'forbidden': Mock(status_code=403, text='Forbidden'),
+            'rate_limited': Mock(status_code=429, text='Too many requests'),
+            'captcha': Mock(status_code=200, text='<div id="recaptcha">'),
+            'dos': Mock(status_code=200, text='<div class="rc-doscaptcha-body">'),
+            'timeout': Timeout(),
+        }
+        success = Mock(status_code=200, text='unexpected extra request')
+        for kind, failure in cases.items():
+            with self.subTest(kind=kind):
+                self.navigator._session1 = self.session
+                self.navigator.got_403 = False
+                self.primary.reset_mock()
+                self.session.get.reset_mock(side_effect=True)
+                self.session.get.side_effect = [failure, success]
+                self.primary._handle_captcha2.return_value = self.session
+                self.primary.get_next_proxy.return_value = (self.session, 5)
+                with self.assertRaises(MaxTriesExceededException):
+                    self.navigator._get_page('https://example.invalid/scholar')
+                self.session.get.assert_called_once()
+                self.primary._new_session.assert_not_called()
+                self.primary._handle_captcha2.assert_not_called()
+                self.primary.get_next_proxy.assert_not_called()
+
+    def test_retry_after_403_uses_the_renewed_session(self):
+        self.navigator._set_retries(2)
+        self.session.get.side_effect = [
+            Mock(status_code=403, text='Forbidden'),
+            Mock(status_code=200, text='stale session'),
+        ]
+        renewed = self.primary._new_session.return_value
+        renewed.get.return_value = Mock(status_code=200, text='renewed session')
+
+        self.assertEqual(self.navigator._get_page('https://example.invalid/scholar'), 'renewed session')
+        self.session.get.assert_called_once()
+        renewed.get.assert_called_once()
+
+    def test_fallback_shares_the_budget_between_proxies(self):
+        from scholarly import MaxTriesExceededException
+
+        self.navigator._set_retries(2)
+        self.secondary_session.get.return_value = Mock(status_code=404, text='Not found')
+        self.session.get.return_value = Mock(status_code=404, text='Not found')
+
+        with self.assertRaises(MaxTriesExceededException):
+            self.navigator._get_page('https://example.invalid/citations?user=test')
+
+        self.secondary_session.get.assert_called_once()
+        self.session.get.assert_called_once()
+
+    def test_zero_attempts_makes_no_requests(self):
+        from scholarly import MaxTriesExceededException
+
+        self.navigator._set_retries(0)
+        with self.assertRaises(MaxTriesExceededException):
+            self.navigator._get_page('https://example.invalid/citations?user=test')
+
+        self.session.get.assert_not_called()
+        self.secondary_session.get.assert_not_called()
 
 
 class _ProxyHandler(BaseHTTPRequestHandler):
