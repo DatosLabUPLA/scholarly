@@ -4,7 +4,7 @@ bibtexparser~=1.0
 deprecated
 fake-useragent
 free-proxy
-httpx
+httpx[socks]>=0.28.1
 python-dotenv
 requests[socks]
 selenium

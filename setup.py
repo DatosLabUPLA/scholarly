@@ -30,7 +30,7 @@ setuptools.setup(
                       'deprecated',
                       'fake_useragent',
                       'free-proxy',
-                      'httpx',
+                      'httpx[socks]>=0.28.1',
                       'python-dotenv',
                       'requests[socks]',
                       'selenium',

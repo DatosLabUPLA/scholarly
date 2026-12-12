@@ -109,7 +109,8 @@ class ProxyGenerator(object):
 
         :param http: http proxy address
         :type http: string
-        :param https: https proxy address
+        :param https: proxy address for HTTPS destinations. Bare addresses use
+                      HTTP to connect to the proxy, as with the http argument.
         :type https: string
         :returns: whether or not the proxy was set up successfully
         :rtype: {bool}
@@ -119,44 +120,28 @@ class ProxyGenerator(object):
             >>> pg = ProxyGenerator()
             >>> success = pg.SingleProxy(http = <http proxy address>, https = <https proxy address>)
         """
-        self.logger.info("Enabling proxies: http=%s https=%s", http, https)
         proxy_works = self._use_proxy(http=http, https=https)
         if proxy_works:
             self.proxy_mode = ProxyMode.SINGLEPROXY
             self.logger.info("Proxy setup successfully")
         else:
-            self.logger.warning("Unable to setup the proxy: http=%s https=%s. Reason unknown." , http, https)
+            self.logger.warning("Unable to set up the proxy.")
         return proxy_works
 
     def _check_proxy(self, proxies) -> bool:
         """Checks if a proxy is working.
-        :param proxies: A dictionary {'http': url1, 'https': url1}
+        :param proxies: A dictionary {'http://': url1, 'https://': url2}
                         with the urls of the proxies
         :returns: whether the proxy is working or not
         :rtype: {bool}
         """
-        with requests.Session() as session:
-            # Reformat proxy for requests. Requests and HTTPX use different proxy format.
-            session.proxies = {'http':proxies['http://'], 'https':proxies['https://']}
-            try:
-                resp = session.get("http://httpbin.org/ip", timeout=self._TIMEOUT)
-                if resp.status_code == 200:
-                    self.logger.info("Proxy works! IP address: %s",
-                                     resp.json()["origin"])
-                    return True
-                elif resp.status_code == 401:
-                    self.logger.warning("Incorrect credentials for proxy!")
-                    return False
-            except (TimeoutException, TimeoutError):
-                time.sleep(self._TIMEOUT)
-            except Exception as e:
-                # Failure is common and expected with free proxy.
-                # Do not log at warning level and annoy users.
-                level = logging.DEBUG if self.proxy_mode is ProxyMode.FREE_PROXIES else logging.WARNING
-                self.logger.log(level, "Exception while testing proxy: %s", e)
-                if self.proxy_mode in (ProxyMode.LUMINATI, ProxyMode.SCRAPERAPI):
-                    self.logger.warning("Double check your credentials and try increasing the timeout")
-
+        try:
+            with self._create_session(proxies) as session:
+                response = session.get("https://httpbin.org/ip", timeout=self._TIMEOUT)
+                return response.status_code == 200 and bool(response.json()["origin"])
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError) as exc:
+            level = logging.DEBUG if self.proxy_mode is ProxyMode.FREE_PROXIES else logging.WARNING
+            self.logger.log(level, "Proxy check failed: %s", type(exc).__name__)
             return False
 
     def _refresh_tor_id(self, tor_control_port: int, password: str) -> bool:
@@ -190,32 +175,28 @@ class ProxyGenerator(object):
         :returns: whether or not the proxy was set up successfully
         :rtype: {bool}
         """
-        # Reformat proxy for HTTPX
-        if http[:4] not in ("http", "sock"):
-            http = "http://" + http
-        if https is None:
-            https = http
-        elif https[:5] not in ("https", "socks"):
-            https = "https://" + https
-
-        proxies = {'http://': http, 'https://': https}
+        if not (http or https):
+            return False
+        proxies = {
+            scheme: address if '://' in address else f'http://{address}'
+            for scheme, address in (('http://', http or https), ('https://', https or http))
+        }
         if self.proxy_mode == ProxyMode.SCRAPERAPI:
             r = requests.get("http://api.scraperapi.com/account", params={'api_key': self._API_KEY}).json()
             if "error" in r:
                 self.logger.warning(r["error"])
-                self._proxy_works = False
+                proxy_works = False
             else:
-                self._proxy_works = r["requestCount"] < int(r["requestLimit"])
+                proxy_works = r["requestCount"] < int(r["requestLimit"])
                 self.logger.info("Successful ScraperAPI requests %d / %d",
                                  r["requestCount"], r["requestLimit"])
         else:
-            self._proxy_works = self._check_proxy(proxies)
+            proxy_works = self._check_proxy(proxies)
 
-        if self._proxy_works:
-            self._proxies = proxies
+        if proxy_works:
             self._new_session(proxies=proxies)
 
-        return self._proxy_works
+        return proxy_works
 
     @deprecated(version='1.5', reason="Tor methods are deprecated and are not actively tested.")
     def Tor_External(self, tor_sock_port: int, tor_control_port: int, tor_password: str):
@@ -242,7 +223,7 @@ class ProxyGenerator(object):
         self._TIMEOUT = 10
 
         proxy = f"socks5://127.0.0.1:{tor_sock_port}"
-        self._use_proxy(http=proxy, https=proxy)
+        proxy_works = self._use_proxy(http=proxy, https=proxy)
 
         self._can_refresh_tor, _ = self._refresh_tor_id(tor_control_port, tor_password)
         if self._can_refresh_tor:
@@ -256,7 +237,7 @@ class ProxyGenerator(object):
         # Setting requests timeout to be reasonably long
         # to accommodate slowness of the Tor network
         return {
-            "proxy_works": self._proxy_works,
+            "proxy_works": proxy_works,
             "refresh_works": self._can_refresh_tor,
             "tor_control_port": tor_control_port,
             "tor_sock_port": tor_sock_port
@@ -452,15 +433,22 @@ class ProxyGenerator(object):
 
         return self._session
 
-    def _new_session(self, **kwargs):
+    @staticmethod
+    def _create_session(proxies, **kwargs):
+        if proxies:
+            verify = kwargs.get('verify', True)
+            kwargs['trust_env'] = False
+            kwargs['mounts'] = {
+                scheme: httpx.HTTPTransport(proxy=address, verify=verify)
+                for scheme, address in proxies.items()
+            }
+        return httpx.Client(**kwargs)
+
+    def _new_session(self, proxies=None, **kwargs):
         init_kwargs = {"follow_redirects": True}
         init_kwargs.update(kwargs)
-        proxies = {}
-        if self._session:
+        if proxies is None:
             proxies = self._proxies
-            self._close_session()
-        # self._session = httpx.Client()
-        self.got_403 = False
 
         if FAKE_USERAGENT:
             # Suppress the misleading traceback from UserAgent()
@@ -474,22 +462,16 @@ class ProxyGenerator(object):
             'accept': 'text/html,application/xhtml+xml,application/xml',
             'User-Agent': user_agent,
         }
-        # self._session.headers.update(_HEADERS)
         init_kwargs.update(headers=_HEADERS)
 
-        if self._proxy_works:
-            init_kwargs["proxies"] = proxies #.get("http", None)
-            self._proxies = proxies
-            if self.proxy_mode is ProxyMode.SCRAPERAPI:
-                # SSL Certificate verification must be disabled for
-                # ScraperAPI requests to work.
-                # https://www.scraperapi.com/documentation/
-                init_kwargs["verify"] = False
-            if 'proxies' in init_kwargs:
-                proxy=init_kwargs['proxies']['https://']
-                del init_kwargs['proxies']
-                init_kwargs['proxy'] = proxy                       
-        self._session = httpx.Client(**init_kwargs)
+        if proxies and self.proxy_mode is ProxyMode.SCRAPERAPI:
+            init_kwargs.setdefault('verify', False)
+        session = self._create_session(proxies, **init_kwargs)
+        self._close_session()
+        self._session = session
+        self._proxies = proxies
+        self._proxy_works = bool(proxies)
+        self.got_403 = False
         self._webdriver = None
 
         return self._session
@@ -630,9 +612,7 @@ class ProxyGenerator(object):
         for _ in range(3):
             proxy_works = self._use_proxy(http=f'{prefix}:{API_KEY}@proxy-server.scraperapi.com:8001')
             if proxy_works:
-                proxies = {'http://': f"{prefix}:{API_KEY}@proxy-server.scraperapi.com:8001",}
                 self.logger.info("ScraperAPI proxy setup successfully")
-                self._new_session(verify=False, proxies=proxies)
                 return proxy_works
 
         if (r["requestCount"] >= r["requestLimit"]):
@@ -665,7 +645,6 @@ class ProxyGenerator(object):
             while (not self._use_proxy(new_proxy)):
                 new_proxy = self._proxy_gen(new_proxy)
             new_timeout = self._TIMEOUT # Reset timeout to default
-            self._new_session()
         else:
             self._new_session()
 
